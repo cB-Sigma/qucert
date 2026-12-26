@@ -5,7 +5,7 @@ import math
 import pytest
 
 import qcert
-from helpers import ATOL, cert, circ, equiv, f64, g, rat, seal, state, vector
+from helpers import cert, circ, equiv, f64, g, rat, seal, state, vector
 
 
 def status(c, **kwargs):

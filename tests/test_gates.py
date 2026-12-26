@@ -11,7 +11,12 @@ from qcert import gates
 from qcert.errors import Invalid, Unsupported
 from qcert.gates import Gate, VOCABULARY, gate_matrix, parse_circuit, simulate
 
-np = pytest.importorskip("numpy")
+try:  # optional: only the floating-point cross-checks need it
+    import numpy as np
+except ImportError:
+    np = None
+
+needs_numpy = pytest.mark.skipif(np is None, reason="numpy is not installed")
 
 
 def ring_value(entry, N):
@@ -75,6 +80,7 @@ def test_vocabulary_is_the_table():
         "p": 1, "rz": 1, "rx": 1, "ry": 1, "rzz": 1, "r": 2, "u": 3, "gphase": 1}  # fmt: skip
 
 
+@needs_numpy
 @pytest.mark.parametrize("name", sorted(VOCABULARY))
 def test_gate_matrix_matches_table(name):
     rng = random.Random(name)
@@ -89,6 +95,7 @@ def test_gate_matrix_matches_table(name):
             assert np.allclose(got @ got.conj().T, np.eye(len(got)), atol=1e-12)
 
 
+@needs_numpy
 def test_angles_are_not_reduced_mod_2pi():
     assert np.allclose(exact_matrix("rz", ((2, 0),), 8), -np.eye(2))  # rz(2 pi) = -1
     assert np.allclose(exact_matrix("rx", ((2, 0),), 8), -np.eye(2))
@@ -133,6 +140,7 @@ def random_gate(rng, n, names):
     return obj
 
 
+@needs_numpy
 @pytest.mark.parametrize("seed", range(30))
 def test_simulation_matches_dense_matrices(seed):
     rng = random.Random(seed)

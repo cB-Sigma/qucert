@@ -1,17 +1,26 @@
 # qcert
 
 An independent checker for [qassert](https://github.com/cB-Sigma/qassert)
-proof certificates (`qcert` format, version 1.x).
+proof certificates ([`qcert` format](https://github.com/cB-Sigma/qassert/blob/main/docs/certificates.md),
+version 1.x).
 
 A certificate is a JSON file holding one or two gate lists and one claim about
 them ("this circuit prepares that state within `atol`", "these two circuits
-implement the same unitary"). `qcert` re-verifies the claim with exact integer
-arithmetic. It was written from the format specification
-(`docs/certificates.md` in qassert) alone and shares no code with qassert:
-the point is a second implementation of the arithmetic.
+implement the same unitary"). qassert writes one with
+[`--certificate PATH`](https://github.com/cB-Sigma/qassert#proof-certificates)
+(`qassert state ... --certificate proof.json`, `qassert equiv ... --certificate proof.json`).
+`qcert` re-verifies the claim with exact integer arithmetic. It was written
+from the format specification alone and shares no code with qassert: the
+point is a second implementation of the arithmetic.
 
-- Pure Python >= 3.11, standard library only.
+- Pure Python >= 3.11, standard library only, no dependencies.
 - Everything is integers, rationals, JSON and SHA-256. No floats anywhere.
+
+## Install
+
+```console
+$ pip install qcert
+```
 
 ## Use
 
@@ -41,13 +50,23 @@ result.reason      # reason code, None when valid
 result.report      # scope, ring_order, delta, tau, circuit hashes, ...
 ```
 
-## What `valid` means
+## What it checks (trust model)
 
-The gate lists *in the certificate* satisfy (or violate) the stated criterion
-at the stated tolerance; with scope `float`, also when the angles are the
-recorded doubles instead of the exact `pi*m/2^k` values. It does **not** mean
-that those gate lists are a faithful lowering of some source circuit: the
-certificate only binds itself to a source file by hash.
+The specification (section 1) separates three statements:
+
+| | statement | checked by qcert? |
+|---|---|---|
+| S1 | The claim holds for the gate lists `E` in the certificate. | Yes, by exact arithmetic in `Z[1/2][zeta_N]`. This is the proof. |
+| S2 | Each angle that came from a float is that float read under the stated rule, and the float circuit `F` is within `delta` of `E` in operator norm; with scope `float`, the claim holds for `F` too. | Yes, with rational arithmetic and bounds on pi. |
+| S3 | `F` is the user's source circuit (gate definitions expanded, measurements stripped, layout undone). | **No.** The certificate binds itself to the source by SHA-256 only; `--source` compares hash and size. |
+
+So `valid` means: the gate lists *in this file* satisfy (or violate) the
+stated criterion at the stated tolerance; with scope `float`, also when the
+angles are the recorded doubles instead of the exact `pi*m/2^k` values. It
+does **not** mean that those gate lists are a faithful lowering of the source.
+qcert trusts only its own code, Python's integers, its JSON parser and
+`hashlib`; no number in the certificate is trusted, and wrong evidence (a
+phase, a witness) makes a certificate `invalid`, never wrongly `valid`.
 
 ## Layout
 
@@ -104,8 +123,9 @@ $ python3 -m venv .venv && .venv/bin/pip install -e '.[dev]'
 $ .venv/bin/pytest
 ```
 
-Tests use `numpy` for some cross-checks if it is installed; it is optional and
-never used at run time.
+`numpy` (in the `dev` extra) is used only by `tests/test_gates.py` for
+floating-point cross-checks; without it those tests are skipped. It is never
+imported at run time.
 
 ## License
 

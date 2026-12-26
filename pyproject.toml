@@ -4,23 +4,57 @@ build-backend = "hatchling.build"
 
 [project]
 name = "qcert"
-version = "0.1.0"
+dynamic = ["version"]
 description = "Independent checker for qassert proof certificates (exact arithmetic, standard library only)"
 readme = "README.md"
 requires-python = ">=3.11"
 license = "Apache-2.0"
 license-files = ["LICENSE"]
 authors = [{ name = "Abhinav Gautam", email = "abhinav@codebuckets.in" }]
+keywords = [
+  "quantum", "quantum-computing", "qassert", "certificate", "proof-certificate", "verification",
+  "equivalence-checking", "exact-arithmetic", "openqasm",
+]
+classifiers = [
+  "Development Status :: 3 - Alpha",
+  "Intended Audience :: Developers",
+  "Intended Audience :: Science/Research",
+  "Operating System :: OS Independent",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3 :: Only",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Topic :: Scientific/Engineering :: Physics",
+  "Topic :: Software Development :: Quality Assurance",
+  "Topic :: Software Development :: Testing",
+]
+# Standard library only, by design: nothing here may be imported at run time.
 dependencies = []
 
 [project.optional-dependencies]
-dev = ["pytest"]
+# numpy is used by some tests in tests/test_gates.py only; they are skipped without it.
+dev = ["pytest>=8", "numpy", "build>=1.2", "twine>=5"]
+
+[project.urls]
+Homepage = "https://github.com/cB-Sigma/qcert"
+Source = "https://github.com/cB-Sigma/qcert"
+Issues = "https://github.com/cB-Sigma/qcert/issues"
+Changelog = "https://github.com/cB-Sigma/qcert/releases"
+Specification = "https://github.com/cB-Sigma/qassert/blob/main/docs/certificates.md"
+qassert = "https://github.com/cB-Sigma/qassert"
 
 [project.scripts]
 qcert = "qcert.cli:main"
 
+[tool.hatch.version]
+path = "src/qcert/_version.py"
+
 [tool.hatch.build.targets.wheel]
 packages = ["src/qcert"]
+
+[tool.hatch.build.targets.sdist]
+include = ["src/qcert", "tests", "README.md", "LICENSE", "pyproject.toml", ".gitattributes"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

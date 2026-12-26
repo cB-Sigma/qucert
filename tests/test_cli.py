@@ -6,6 +6,7 @@ import sys
 
 import pytest
 
+from qcert import __version__
 from qcert.cli import main
 from helpers import EXAMPLES
 
@@ -72,4 +73,4 @@ def test_stdin_and_module_entry_point():
     done = subprocess.run([sys.executable, "-m", "qcert", "check", "-"], input=b"\xff{", capture_output=True)
     assert done.returncode == 1 and b"malformed" in done.stdout
     done = subprocess.run([sys.executable, "-m", "qcert", "--version"], capture_output=True)
-    assert done.returncode == 0 and done.stdout.startswith(b"qcert 0.1.0")
+    assert done.returncode == 0 and done.stdout.strip() == f"qcert {__version__}".encode()
