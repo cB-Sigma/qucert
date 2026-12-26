@@ -1,6 +1,6 @@
 # qcert
 
-An independent checker for [qassert](https://github.com/cb-abhinav-gautam/qassert)
+An independent checker for [qassert](https://github.com/cB-Sigma/qassert)
 proof certificates (`qcert` format, version 1.x).
 
 A certificate is a JSON file holding one or two gate lists and one claim about
