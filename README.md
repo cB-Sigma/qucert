@@ -1,0 +1,105 @@
+# qcert
+
+An independent checker for [qassert](https://github.com/cb-abhinav-gautam/qassert)
+proof certificates (`qcert` format, version 1.x).
+
+A certificate is a JSON file holding one or two gate lists and one claim about
+them ("this circuit prepares that state within `atol`", "these two circuits
+implement the same unitary"). `qcert` re-verifies the claim with exact integer
+arithmetic. It was written from the format specification
+(`docs/certificates.md` in qassert) alone and shares no code with qassert:
+the point is a second implementation of the arithmetic.
+
+- Pure Python >= 3.11, standard library only.
+- Everything is integers, rationals, JSON and SHA-256. No floats anywhere.
+
+## Use
+
+```console
+$ qcert check bell-state-pass.json
+bell-state-pass.json: valid
+$ qcert check --json cert.json          # one JSON report per line
+$ qcert check - < cert.json             # standard input
+$ qcert check --source circuit=bell.qasm cert.json   # also compare a source file's hash and size
+```
+
+| exit code | meaning |
+|---|---|
+| 0 | `valid`: well formed, and the claim is proven for the gate lists in the file |
+| 1 | `invalid`: malformed, inconsistent, or the claim is not proven (reason codes `malformed`, `hash_mismatch`, `source_mismatch`, `angle_rule`, `ring_order`, `not_proven`) |
+| 2 | `unsupported`: newer version or extension, or a resource limit; says nothing about the claim |
+| 3 | the checker could not run (unreadable file, bad usage) |
+
+With several files the exit code is the worst one (3, then 1, then 2, then 0).
+
+```python
+import qcert
+
+result = qcert.check("cert.json")      # a path, bytes, or a parsed JSON object
+result.status      # "valid" | "invalid" | "unsupported"
+result.reason      # reason code, None when valid
+result.report      # scope, ring_order, delta, tau, circuit hashes, ...
+```
+
+## What `valid` means
+
+The gate lists *in the certificate* satisfy (or violate) the stated criterion
+at the stated tolerance; with scope `float`, also when the angles are the
+recorded doubles instead of the exact `pi*m/2^k` values. It does **not** mean
+that those gate lists are a faithful lowering of some source circuit: the
+certificate only binds itself to a source file by hash.
+
+## Layout
+
+| module | role | spec |
+|---|---|---|
+| `jsonio.py` | strict JSON parsing, RFC 8785 canonical form, SHA-256 | 2, 11 |
+| `num.py` | Integer / Rational / Float64 encodings, pi bounds, the angle rule | 3, 5 |
+| `ring.py` | arithmetic in `Z[1/2][zeta_N]`, exact sign decisions | 6, 7 |
+| `gates.py` | circuit parsing, the 20-gate vocabulary, exact simulation | 4, 6 |
+| `claims.py` | `state` and `equivalence` claims, every evidence form, `delta`/`tau` | 8, 9 |
+| `checker.py` | the procedure in order; results and report | 2, 10, 12 |
+| `cli.py` | command line | 10 |
+
+## Limits
+
+Certificates are untrusted input. The defaults are those of the specification
+(64 MiB file, nesting depth 32, 2^20 gates per circuit, `2^n d <= 2^22` and
+`2^n d^2 <= 2^26` per state simulation, the same with `4^n` for a unitary,
+sign precision 2^17 bits). The total work budget, whose default the
+specification leaves open, is 2^30 ring-coefficient operations; raise it with
+`--max-work N` or `qcert.Limits(work_budget=N)`. Exceeding a limit gives
+`unsupported`, never a guess. There is no option that skips a check.
+
+An internal error is reported as `unsupported` with reason `internal_error`.
+
+## Reading of the specification
+
+Where the specification leaves a choice, qcert takes the stricter one:
+
+- Nesting depth counts containers; the certificate object itself is depth 1.
+- An Integer string is at most 5000 characters including a minus sign.
+- The `m` of an angle satisfies `|m| < 2^63`.
+- `generator`, when present, has string members `name` and `version`; other
+  members are allowed there (and anything in `context`).
+- A `circuit` target's `logical_qubits` equals the number of compared qubits.
+- If a target circuit leaves an ancilla outside `|0>`, neither verdict is
+  proven, whatever the leak of the main circuit.
+- Evidence of a known type that is not the form the claim takes is `malformed`.
+- A source file passed for a circuit that has no `source` member is
+  `source_mismatch`.
+- The simulation limits are the table of section 11 (`2^22`, `2^26`).
+
+## Development
+
+```console
+$ python3 -m venv .venv && .venv/bin/pip install -e '.[dev]'
+$ .venv/bin/pytest
+```
+
+Tests use `numpy` for some cross-checks if it is installed; it is optional and
+never used at run time.
+
+## License
+
+Apache-2.0

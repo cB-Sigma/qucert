@@ -1,0 +1,68 @@
+"""Result type, failure exceptions and resource limits (spec sections 10 and 11)."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+
+VALID, INVALID, UNSUPPORTED = "valid", "invalid", "unsupported"
+EXIT_CODES = {VALID: 0, INVALID: 1, UNSUPPORTED: 2}
+
+
+class CheckFailure(Exception):
+    """Raised anywhere in the checker to end the check with a non-valid status."""
+
+    status = UNSUPPORTED
+
+    def __init__(self, code: str, message: str):
+        super().__init__(f"{code}: {message}")
+        self.code = code
+        self.message = message
+
+
+class Invalid(CheckFailure):
+    """Section 10: malformed, hash_mismatch, source_mismatch, angle_rule, ring_order, not_proven."""
+
+    status = INVALID
+
+
+class Unsupported(CheckFailure):
+    """Section 10: version, unknown_member, unknown_gate, claim_type, evidence_type,
+    target_kind, angle_rule_name, resource_limit (and internal_error, see README)."""
+
+    status = UNSUPPORTED
+
+
+def malformed(message: str) -> Invalid:
+    return Invalid("malformed", message)
+
+
+@dataclass(frozen=True)
+class Limits:
+    """Section 11 defaults.  They may be raised; no option skips a check."""
+
+    max_file_bytes: int = 64 * 2**20
+    max_gates: int = 2**20
+    max_coefficients: int = 2**22  # 2^n d (state), 4^n d (unitary)
+    max_ring_work: int = 2**26  # 2^n d^2 (state), 4^n d^2 (unitary)
+    work_budget: int = 2**30  # ring-coefficient operations over all simulations
+
+
+@dataclass(frozen=True)
+class Result:
+    """Outcome of checking one certificate."""
+
+    status: str  # "valid" | "invalid" | "unsupported"
+    reason: str | None  # reason code, None when valid
+    message: str  # free text
+    report: dict = field(default_factory=dict)  # section 10 report, JSON-serialisable
+
+    @property
+    def ok(self) -> bool:
+        return self.status == VALID
+
+    @property
+    def exit_code(self) -> int:
+        return EXIT_CODES[self.status]
+
+    def to_json(self) -> dict:
+        return {"status": self.status, "reason": self.reason, "message": self.message, **self.report}

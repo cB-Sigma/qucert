@@ -1,0 +1,27 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "qcert"
+version = "0.1.0"
+description = "Independent checker for qassert proof certificates (exact arithmetic, standard library only)"
+readme = "README.md"
+requires-python = ">=3.11"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+authors = [{ name = "Abhinav Gautam", email = "abhinav@codebuckets.in" }]
+dependencies = []
+
+[project.optional-dependencies]
+dev = ["pytest"]
+
+[project.scripts]
+qcert = "qcert.cli:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/qcert"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]

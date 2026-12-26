@@ -1,0 +1,292 @@
+"""Hostile input: fuzzing and the resource limits of section 11."""
+
+import copy
+import json
+import random
+
+import pytest
+
+import qcert
+from qcert import Limits
+from helpers import ATOL, EXAMPLES, circ, equiv, g, load, seal, state, vector
+
+FILES = sorted(EXAMPLES.rglob("*.json"))
+ALLOWED = {
+    "valid": {None},
+    "invalid": {"malformed", "hash_mismatch", "source_mismatch", "angle_rule", "ring_order", "not_proven"},
+    "unsupported": {"version", "unknown_member", "unknown_gate", "claim_type", "evidence_type", "target_kind",
+                    "angle_rule_name", "resource_limit"},
+}  # fmt: skip
+
+
+def sane(result):
+    assert result.reason in ALLOWED[result.status], (result.status, result.reason, result.message)
+    json.dumps(result.to_json())
+    return result
+
+
+@pytest.mark.parametrize("path", FILES, ids=lambda p: p.name)
+def test_fuzz_bytes(path):
+    data = path.read_bytes().rstrip()
+    rng = random.Random(path.name)
+    for cut in list(range(0, len(data), 7)) + [len(data) - 1]:
+        assert sane(qcert.check(data[:cut])).status == "invalid"
+    for _ in range(1500):
+        mutated = bytearray(data)
+        for _ in range(rng.randrange(1, 4)):
+            op, pos = rng.randrange(4), rng.randrange(len(mutated))
+            if op == 0:
+                mutated[pos] = rng.randrange(256)
+            elif op == 1:
+                del mutated[pos : pos + rng.randrange(1, 8)]
+            elif op == 2:
+                mutated[pos:pos] = bytes(rng.randrange(256) for _ in range(rng.randrange(1, 4)))
+            else:
+                mutated[pos:pos] = rng.choice([b"[", b"{", b'"', b"1e9", b"-", b"\\", b"}", b"]", b",", b"null", b"NaN"])
+        result = sane(qcert.check(bytes(mutated)))
+        # the hash covers everything: a mutated file is valid only if it parses to the same value
+        if result.ok:
+            assert json.loads(mutated) == json.loads(data)
+
+
+JUNK = [None, True, False, 0, 1, -1, 2**53 - 1, "", "a", "state", "pass", "1.0", "x", [], {}, [[]], [0, 1], [1, 2],
+        {"type": "state"}, {"kind": "vector"}, "9" * 30, "3fe921fb54442d18", [[0, 1]], {"a": 1}]  # fmt: skip
+
+
+def random_json(rng, depth=0):
+    if depth > 3 or rng.random() < 0.4:
+        return copy.deepcopy(rng.choice(JUNK))
+    if rng.random() < 0.5:
+        return [random_json(rng, depth + 1) for _ in range(rng.randrange(4))]
+    keys = ["type", "kind", "g", "q", "c", "a", "num_qubits", "gates", "sha256", "claim", "evidence", "circuits",
+            "qcert_version", "angle_rule", "ring_order", "exponent", "elements", "power", "x", "y", "s"]
+    return {rng.choice(keys): random_json(rng, depth + 1) for _ in range(rng.randrange(5))}
+
+
+def test_fuzz_structure():
+    """Replace random subtrees of valid certificates by junk, hashes recomputed,
+    so the mutation reaches the code behind the hash check."""
+    rng = random.Random(7)
+    base = [json.loads(p.read_text()) for p in FILES]
+    seen = set()
+    for _ in range(6000):
+        cert = copy.deepcopy(rng.choice(base))
+        for _ in range(rng.randrange(1, 3)):
+            node = cert
+            while True:
+                keys = list(node) if isinstance(node, dict) else list(range(len(node)))
+                if not keys:
+                    break
+                key = rng.choice(keys)
+                if isinstance(node[key], (dict, list)) and node[key] and rng.random() < 0.75:
+                    node = node[key]
+                    continue
+                node[key] = random_json(rng)
+                break
+        if rng.random() < 0.9:
+            seal(cert)
+        result = sane(qcert.check(cert))
+        seen.add((result.status, result.reason))
+    assert len(seen) >= 8, seen
+
+
+def test_fuzz_top_level_values():
+    rng = random.Random(8)
+    for value in JUNK + [random_json(rng) for _ in range(2000)]:
+        sane(qcert.check(json.dumps(value).encode()))
+    for data in (b"", b"\x00", b"\xff\xfe", b"{}", b"[]", b"null", b'{"qcert_version":"1.0"}', b" " * 1000,
+                 b'{"sha256":' * 40, bytes(range(256))):
+        assert sane(qcert.check(data)).status == "invalid"
+
+
+def test_random_gate_lists_never_crash():
+    rng = random.Random(9)
+    names = ["x", "y", "z", "h", "s", "sdg", "t", "tdg", "sx", "sxdg", "swap", "iswap", "p", "rz", "rx", "ry", "rzz",
+             "r", "u", "gphase", "cx"]  # fmt: skip
+    for _ in range(1500):
+        n = rng.randrange(0, 4)
+        gates = []
+        for _ in range(rng.randrange(6)):
+            gate = {"g": rng.choice(names), "q": [rng.randrange(-1, 4) for _ in range(rng.randrange(3))]}
+            if rng.random() < 0.4:
+                gate["c"] = [[rng.randrange(-1, 4), rng.randrange(3)] for _ in range(rng.randrange(3))]
+            if rng.random() < 0.6:
+                gate["a"] = [[rng.randrange(-9, 9), rng.randrange(-1, 5)] for _ in range(rng.randrange(4))]
+            gates.append(gate)
+        a = {"num_qubits": n, "gates": gates, "sha256": ""}
+        cert = equiv(a, copy.deepcopy(a), "pass", {"type": "phase", "power": 0}, ring_order=rng.choice([8, 16, 32, 64]))
+        result = sane(qcert.check(cert))
+        if result.ok:  # a circuit always equals itself
+            assert result.report["ring_order"] == cert["ring_order"]
+        else:
+            assert result.reason in ("malformed", "unknown_gate", "ring_order")
+
+
+# -- limits -------------------------------------------------------------------------
+
+EV0 = {"type": "phase", "power": 0}
+
+
+def reason(cert, **kw):
+    result = sane(qcert.check(cert, **kw))
+    return result.status if result.ok else f"{result.status}:{result.reason}"
+
+
+def test_file_size_limit():
+    data = (EXAMPLES / "bell-state-pass.json").read_bytes()
+    assert qcert.check(data, limits=Limits(max_file_bytes=len(data))).ok
+    assert reason(data, limits=Limits(max_file_bytes=len(data) - 1)) == "unsupported:resource_limit"
+    assert reason(EXAMPLES / "bell-state-pass.json", limits=Limits(max_file_bytes=100)) == "unsupported:resource_limit"
+
+
+def test_nesting_depth_limit():
+    cert = load("bell-state-pass.json")
+    deep = 1
+    for _ in range(30):  # the members of context are at depth 3, so this value reaches depth 32
+        deep = [deep]
+    cert["context"]["deep"] = deep
+    assert qcert.check(json.dumps(seal(cert)).encode()).ok
+    cert["context"]["deep"] = [deep]
+    assert reason(json.dumps(seal(cert)).encode()) == "invalid:malformed"
+    assert reason(b'{"context":' + b"[" * 100_000 + b"]" * 100_000 + b"}") == "invalid:malformed"
+
+
+def test_integer_string_limit_and_big_numbers():
+    big = "1" + "0" * 4999  # 5000 characters
+    ok = state(circ(1), vector([[[0, big]], []]), "pass", qubits=[0])
+    assert qcert.check(ok).ok
+    too_long = state(circ(1), vector([[[0, "1" + "0" * 5000]], []]), "pass", qubits=[0])
+    assert reason(too_long) == "invalid:malformed"
+    huge_atol = state(circ(1), vector([[[0, 1]], []]), "pass", qubits=[0], atol=["1" + "0" * 4998 + "1", big])
+    assert qcert.check(huge_atol).ok  # report must not choke on long integers
+    raw = json.dumps(ok).replace(f'"{big}"', big).encode()  # the same number as a JSON number
+    assert reason(raw) == "invalid:malformed"
+
+
+def test_gate_count_limit():
+    many = circ(1, *[g("t", 0)] * 16)
+    cert = equiv(many, circ(1), "pass", EV0)
+    assert qcert.check(cert).ok
+    assert qcert.check(cert, limits=Limits(max_gates=16)).ok
+    assert reason(cert, limits=Limits(max_gates=15)) == "unsupported:resource_limit"
+    assert Limits().max_gates == 2**20
+
+
+def test_num_qubits_limit():
+    assert reason(equiv(circ(65), circ(65), "pass", EV0)) == "invalid:malformed"
+    assert reason(equiv(circ(64), circ(64), "pass", EV0)) == "unsupported:resource_limit"
+    assert reason(equiv(circ(64), circ(64), "fail", {"type": "witness", "x": 0, "y": 0, "s": 0})) == "unsupported:resource_limit"
+    assert reason(state(circ(64), vector([[[0, 1]], []]), "pass", qubits=[0])) == "unsupported:resource_limit"
+
+
+def test_simulation_limits():
+    """2^n d <= 2^22 and 2^n d^2 <= 2^26 for a state; 4^n for a unitary."""
+    witness = {"type": "witness", "x": 0, "y": 1, "s": 0}
+
+    def state_run(n, k=None):  # a fail claim runs two state simulations of n wires
+        a = circ(n, g("z", 0)) if k is None else circ(n, g("z", 0), g("p", 0, a=[(1, k)]))
+        return reason(equiv(a, circ(n), "fail", witness, ring_order=8 if k is None else 2 ** (k + 1)))
+
+    assert state_run(12) == "valid"
+    assert state_run(21) == "unsupported:resource_limit"  # 2^21 * 4 > 2^22
+    assert state_run(2, k=11) == "valid"  # d = 2^11: 2^2 d^2 = 2^24
+    assert state_run(4, k=11) == "valid"  # 2^4 d^2 = 2^26
+    assert state_run(5, k=11) == "unsupported:resource_limit"
+    assert state_run(1, k=24) == "unsupported:resource_limit"  # d = 2^24
+
+    def unitary_run(n):
+        return reason(equiv(circ(n, g("z", 0), g("z", 0)), circ(n), "pass", EV0))
+
+    assert unitary_run(5) == "valid"
+    assert unitary_run(11) == "unsupported:resource_limit"  # 4^11 * 4 > 2^22
+    # limits can be lowered or raised, never skipped
+    tight = Limits(max_coefficients=2**7)
+    assert reason(equiv(circ(2, g("z", 0), g("z", 0)), circ(2), "pass", EV0), limits=tight) == "valid"
+    assert reason(equiv(circ(3, g("z", 0), g("z", 0)), circ(3), "pass", EV0), limits=tight) == "unsupported:resource_limit"
+
+
+def test_simulation_limit_boundary_values():
+    from qcert.claims import Context
+    from qcert.errors import Unsupported
+
+    def allowed(n, columns, d):
+        try:
+            Context({}, 2 * d, {}, Limits()).need(n, columns, "x")
+            return True
+        except Unsupported:
+            return False
+
+    assert allowed(20, 0, 4) and not allowed(21, 0, 4)  # 2^n d <= 2^22
+    assert allowed(10, 10, 4) and not allowed(11, 11, 4)  # 4^n d <= 2^22
+    assert allowed(0, 0, 2**13) and not allowed(1, 0, 2**13)  # 2^n d^2 <= 2^26
+    assert allowed(4, 4, 2**9) and not allowed(5, 5, 2**9)  # 4^n d^2 <= 2^26
+    assert not allowed(64, 64, 4)
+
+
+def test_work_budget():
+    a = circ(3, *[g("h", 0)] * 10)
+    cert = equiv(a, circ(3), "pass", EV0)
+    assert qcert.check(cert).ok
+    # 8 columns * ((10 + 1) + (0 + 1)) gates * 8 amplitudes * d=4 * 4 = 12288 operations
+    assert qcert.check(cert, limits=Limits(work_budget=12288)).ok
+    assert reason(cert, limits=Limits(work_budget=12287)) == "unsupported:resource_limit"
+    assert reason(cert, limits=Limits(work_budget=0)) == "unsupported:resource_limit"
+    assert Limits().work_budget == 2**30
+
+
+def test_default_limits_are_the_specified_ones():
+    limits = Limits()
+    assert (limits.max_file_bytes, limits.max_coefficients, limits.max_ring_work) == (64 * 2**20, 2**22, 2**26)
+    from qcert import jsonio, num, ring
+
+    assert (jsonio.MAX_DEPTH, num.MAX_INT_STRING, ring.SIGN_MAX_BITS) == (32, 5000, 2**17)
+
+
+def test_internal_errors_become_unsupported(monkeypatch):
+    from qcert import checker
+
+    def boom(*args, **kwargs):
+        raise ZeroDivisionError
+
+    monkeypatch.setattr(checker, "verify", boom)
+    result = qcert.check(EXAMPLES / "bell-state-pass.json")
+    assert (result.status, result.reason, result.exit_code) == ("unsupported", "internal_error", 2)
+    monkeypatch.setattr(checker, "verify", lambda *a, **k: (_ for _ in ()).throw(RecursionError()))
+    assert qcert.check(EXAMPLES / "bell-state-pass.json").status == "unsupported"
+    monkeypatch.setattr(checker, "verify", lambda *a, **k: (_ for _ in ()).throw(MemoryError()))
+    assert qcert.check(EXAMPLES / "bell-state-pass.json").status == "unsupported"
+
+
+def test_larger_instances_within_limits():
+    """A 10-qubit GHZ state and a 4-qubit unitary with T gates stay quick."""
+    n = 10
+    ghz = circ(n, g("h", 0), *[g("x", q + 1, c=[(q, 1)]) for q in range(n - 1)])
+    elements = [[] for _ in range(2**n)]
+    elements[0] = elements[-1] = [[0, 1]]
+    assert qcert.check(state(ghz, vector(elements), "pass", qubits=list(range(n)), phase=False)).ok
+    elements[-1] = [[0, -1]]
+    assert qcert.check(state(ghz, vector(elements), "fail", qubits=list(range(n)))).ok
+    rng = random.Random(11)
+    gates = []
+    for _ in range(60):
+        q = rng.sample(range(4), 2)
+        gates.append(rng.choice([g("h", q[0]), g("t", q[0]), g("x", q[1], c=[(q[0], 1)]), g("sx", q[0])]))
+    inverse = {"h": "h", "t": "tdg", "x": "x", "sx": "sxdg"}
+    undo = [dict(gate, g=inverse[gate["g"]]) for gate in reversed(gates)]
+    assert qcert.check(equiv(circ(4, *gates, *undo), circ(4), "pass", EV0, phase=False, atol=[0, 1])).ok
+    assert ATOL[0] > 0
+
+
+def test_hostile_probabilities_are_charged_to_the_budget():
+    def primes():
+        found, n = [], 1000
+        while len(found) < 3000:
+            n += 1
+            if all(n % p for p in range(2, int(n**0.5) + 1)):
+                found.append(n)
+        return found
+
+    entries = [[x, [1, p]] for x, p in enumerate(primes())]  # the common denominator has ~30000 bits
+    cert = state(circ(12), {"kind": "probabilities", "entries": entries}, "pass", qubits=list(range(12)))
+    assert reason(cert) == "invalid:malformed"  # they do not sum to 1
+    assert reason(cert, limits=Limits(work_budget=10**5)) == "unsupported:resource_limit"
