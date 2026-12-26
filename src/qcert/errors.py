@@ -42,9 +42,11 @@ class Limits:
 
     max_file_bytes: int = 64 * 2**20
     max_gates: int = 2**20
+    max_state_qubits: int = 14  # wires of a circuit simulated as a state
+    max_unitary_qubits: int = 7  # wires of a circuit simulated column by column
     max_coefficients: int = 2**22  # 2^n d (state), 4^n d (unitary)
     max_ring_work: int = 2**26  # 2^n d^2 (state), 4^n d^2 (unitary)
-    work_budget: int = 2**30  # ring-coefficient operations over all simulations
+    work_budget: int = 2**32  # W: ring-coefficient operations over the whole check
 
 
 @dataclass(frozen=True)

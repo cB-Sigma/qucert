@@ -1,14 +1,16 @@
 """Hostile input: fuzzing and the resource limits of section 11."""
 
 import copy
+import math
 import json
 import random
+from fractions import Fraction
 
 import pytest
 
 import qcert
 from qcert import Limits
-from helpers import ATOL, EXAMPLES, circ, equiv, g, load, seal, state, vector
+from helpers import ATOL, EXAMPLES, circ, equiv, g, load, rat, seal, state, vector
 
 FILES = sorted(EXAMPLES.rglob("*.json"))
 ALLOWED = {
@@ -187,8 +189,9 @@ def test_simulation_limits():
         a = circ(n, g("z", 0)) if k is None else circ(n, g("z", 0), g("p", 0, a=[(1, k)]))
         return reason(equiv(a, circ(n), "fail", witness, ring_order=8 if k is None else 2 ** (k + 1)))
 
-    assert state_run(12) == "valid"
-    assert state_run(21) == "unsupported:resource_limit"  # 2^21 * 4 > 2^22
+    assert state_run(14) == "valid"
+    assert state_run(15) == "unsupported:resource_limit"  # n <= 14 for a state simulation
+    assert state_run(21) == "unsupported:resource_limit"  # also 2^21 * 4 > 2^22
     assert state_run(2, k=11) == "valid"  # d = 2^11: 2^2 d^2 = 2^24
     assert state_run(4, k=11) == "valid"  # 2^4 d^2 = 2^26
     assert state_run(5, k=11) == "unsupported:resource_limit"
@@ -197,8 +200,9 @@ def test_simulation_limits():
     def unitary_run(n):
         return reason(equiv(circ(n, g("z", 0), g("z", 0)), circ(n), "pass", EV0))
 
-    assert unitary_run(5) == "valid"
-    assert unitary_run(11) == "unsupported:resource_limit"  # 4^11 * 4 > 2^22
+    assert unitary_run(7) == "valid"
+    assert unitary_run(8) == "unsupported:resource_limit"  # n <= 7 for a unitary
+    assert unitary_run(11) == "unsupported:resource_limit"  # also 4^11 * 4 > 2^22
     # limits can be lowered or raised, never skipped
     tight = Limits(max_coefficients=2**7)
     assert reason(equiv(circ(2, g("z", 0), g("z", 0)), circ(2), "pass", EV0), limits=tight) == "valid"
@@ -209,15 +213,20 @@ def test_simulation_limit_boundary_values():
     from qcert.claims import Context
     from qcert.errors import Unsupported
 
-    def allowed(n, columns, d):
+    def allowed(n, columns, d, limits=Limits()):
         try:
-            Context({}, 2 * d, {}, Limits()).need(n, columns, "x")
+            Context({}, 2 * d, {}, limits).need(n, columns, "x")
             return True
         except Unsupported:
             return False
 
-    assert allowed(20, 0, 4) and not allowed(21, 0, 4)  # 2^n d <= 2^22
-    assert allowed(10, 10, 4) and not allowed(11, 11, 4)  # 4^n d <= 2^22
+    assert allowed(14, 0, 4) and not allowed(15, 0, 4)  # n <= 14 (state)
+    assert allowed(7, 7, 4) and not allowed(8, 8, 4)  # n <= 7 (unitary)
+    assert allowed(14, 0, 64) and not allowed(14, 0, 128)  # 2^14 d^2 <= 2^26
+    assert allowed(7, 7, 64) and not allowed(7, 7, 128)  # 4^7 d^2 <= 2^26
+    wide = Limits(max_state_qubits=64, max_unitary_qubits=64)  # the coefficient limits alone
+    assert allowed(20, 0, 4, wide) and not allowed(21, 0, 4, wide)  # 2^n d <= 2^22
+    assert allowed(10, 10, 4, wide) and not allowed(11, 11, 4, wide)  # 4^n d <= 2^22
     assert allowed(0, 0, 2**13) and not allowed(1, 0, 2**13)  # 2^n d^2 <= 2^26
     assert allowed(4, 4, 2**9) and not allowed(5, 5, 2**9)  # 4^n d^2 <= 2^26
     assert not allowed(64, 64, 4)
@@ -231,12 +240,49 @@ def test_work_budget():
     assert qcert.check(cert, limits=Limits(work_budget=12288)).ok
     assert reason(cert, limits=Limits(work_budget=12287)) == "unsupported:resource_limit"
     assert reason(cert, limits=Limits(work_budget=0)) == "unsupported:resource_limit"
-    assert Limits().work_budget == 2**30
+    assert qcert.check(cert).report["work"] == 12288
+    assert Limits().work_budget == 2**32
+
+
+def test_width_limits_count_the_wires_of_every_simulated_circuit():
+    """n is num_qubits of the simulated circuit (ancillas included), for target circuits as well."""
+    one = vector([[[0, 1]], []])
+    assert qcert.check(state(circ(14), one, "pass", qubits=[0], logical=1)).ok
+    assert reason(state(circ(15), one, "pass", qubits=[0], logical=1)) == "unsupported:resource_limit"
+    target = {"kind": "circuit", "circuit": "target", "logical_qubits": 1}
+    assert qcert.check(state(circ(1), target, "pass", qubits=[0], target_circuit=circ(14))).ok
+    too_wide = state(circ(1), target, "pass", qubits=[0], target_circuit=circ(15))
+    assert reason(too_wide) == "unsupported:resource_limit"
+    assert qcert.check(too_wide, limits=Limits(max_state_qubits=15)).ok  # raisable, never skipped
+
+
+def test_default_work_budget_boundary():
+    """W = 2^32 exactly is checked with the default limits; one more gate is not.
+
+    n = 10 wires at N = 512 (d = 256): S = (g + 1) * 2^10 * 256 * 4 = (g + 1) * 2^20, so a circuit of
+    4094 gates (S = 4095 * 2^20) and an empty target circuit (S = 2^20) make W = 2^32.
+    """
+    n = 10
+    p = g("p", 0, c=[(1, 1)], a=[(1, 8)])  # under a control in |0>: N = 2^9, no effect
+    cx = g("x", 0, c=[(1, 1)])
+    target = {"kind": "circuit", "circuit": "target", "logical_qubits": n}
+
+    def make(gates):
+        return state(circ(n, p, *[cx] * (gates - 1)), target, "pass", qubits=list(range(n)),
+                     target_circuit=circ(n), ring_order=512)
+
+    at = qcert.check(make(4094))
+    assert at.ok and at.report["work"] == 2**32
+    over = qcert.check(make(4095))
+    assert (over.status, over.reason) == ("unsupported", "resource_limit")
+    assert qcert.check(make(4095), limits=Limits(work_budget=2**32 + 2**20)).report["work"] == 2**32 + 2**20
 
 
 def test_default_limits_are_the_specified_ones():
     limits = Limits()
     assert (limits.max_file_bytes, limits.max_coefficients, limits.max_ring_work) == (64 * 2**20, 2**22, 2**26)
+    assert (limits.max_gates, limits.max_state_qubits, limits.max_unitary_qubits) == (2**20, 14, 7)
+    assert limits.work_budget == 2**32
     from qcert import jsonio, num, ring
 
     assert (jsonio.MAX_DEPTH, num.MAX_INT_STRING, ring.SIGN_MAX_BITS) == (32, 5000, 2**17)
@@ -290,3 +336,53 @@ def test_hostile_probabilities_are_charged_to_the_budget():
     cert = state(circ(12), {"kind": "probabilities", "entries": entries}, "pass", qubits=list(range(12)))
     assert reason(cert) == "invalid:malformed"  # they do not sum to 1
     assert reason(cert, limits=Limits(work_budget=10**5)) == "unsupported:resource_limit"
+
+
+def spec_work(cert):
+    """W of section 11, computed from the certificate as the specification states it."""
+    d = cert["ring_order"] // 2
+    circuits, claim = cert["circuits"], cert["claim"]
+
+    def S(name):
+        c = circuits[name]
+        return (len(c["gates"]) + 1) * 2 ** c["num_qubits"] * d * 4
+
+    if claim["type"] == "equivalence":
+        both = S(claim["a"]) + S(claim["b"])
+        return both if cert["evidence"]["type"] == "witness" else 2 ** circuits["a"]["num_qubits"] * both
+    work, target = S(claim["circuit"]), claim["target"]
+    if target["kind"] == "circuit":
+        work += S(target["circuit"])
+    elif target["kind"] == "probabilities":
+        D, m = 1, len(target["entries"])
+        for _, (_, den) in target["entries"]:
+            b = int(den)
+            work += (D.bit_length() + b.bit_length()) // 64 + 1
+            D = math.lcm(D, b)
+        L = D.bit_length() // 64 + 1
+        work += m * L + 2 ** len(claim["qubits"]) * d * L
+    return work
+
+
+def test_charged_work_is_the_formula_of_section_11():
+    big = [3**40, 5**30, 7**25]  # denominators past 64 bits
+    entries = [[x, rat(Fraction(1, b))] for x, b in enumerate(big)]
+    entries.append([3, rat(1 - sum(Fraction(1, b) for b in big))])
+    bell = circ(2, g("h", 0), g("x", 1, c=[(0, 1)]))
+    certs = [
+        state(bell, vector([[[0, 1]], [], [], [[0, 1]]]), "pass", qubits=[0, 1]),
+        state(bell, {"kind": "probabilities", "entries": [[0, [1, 2]], [3, [1, 2]]]}, "pass", qubits=[0, 1]),
+        state(circ(2, g("h", 0), g("h", 1)), {"kind": "probabilities", "entries": entries}, "fail", qubits=[0, 1]),
+        state(bell, {"kind": "circuit", "circuit": "target", "logical_qubits": 2}, "pass", qubits=[0, 1],
+              target_circuit=circ(3, g("h", 0), g("x", 1, c=[(0, 1)]))),
+        equiv(circ(3, *[g("h", 0)] * 10), circ(3), "pass", EV0),
+        equiv(circ(2, g("s", 0)), circ(2, g("t", 0), g("t", 0)), "pass",
+              {"type": "row_phases", "powers": [0, 0, 0, 0]}, compare="measured"),
+        equiv(circ(2, g("h", 0)), circ(2, g("x", 0)), "fail", {"type": "witness", "x": 0, "y": 1, "s": 0}),
+    ]
+    for cert in certs:
+        result = qcert.check(cert)
+        assert result.ok, (result.reason, result.message)
+        assert result.report["work"] == spec_work(cert)
+        assert qcert.check(cert, limits=Limits(work_budget=spec_work(cert))).ok
+        assert reason(cert, limits=Limits(work_budget=spec_work(cert) - 1)) == "unsupported:resource_limit"

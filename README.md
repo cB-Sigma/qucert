@@ -63,13 +63,20 @@ certificate only binds itself to a source file by hash.
 
 ## Limits
 
-Certificates are untrusted input. The defaults are those of the specification
-(64 MiB file, nesting depth 32, 2^20 gates per circuit, `2^n d <= 2^22` and
-`2^n d^2 <= 2^26` per state simulation, the same with `4^n` for a unitary,
-sign precision 2^17 bits). The total work budget, whose default the
-specification leaves open, is 2^30 ring-coefficient operations; raise it with
-`--max-work N` or `qcert.Limits(work_budget=N)`. Exceeding a limit gives
-`unsupported`, never a guess. There is no option that skips a check.
+Certificates are untrusted input. The defaults are those of section 11 of
+the specification, which are also the limits under which qassert issues
+certificates: 64 MiB file, nesting depth 32, 2^20 gates per circuit; per state
+simulation `n <= 14`, `2^n d <= 2^22` and `2^n d^2 <= 2^26`; per unitary
+(equivalence pass) `n <= 7` and the same with `4^n`; sign precision 2^17 bits;
+total work `W <= 2^32` ring-coefficient operations. `n` is the wire count of
+each simulated circuit (target circuits and witness simulations included),
+`d = ring_order / 2`. `W` is the specification's estimate, which qcert charges
+as it goes (each simulation before it runs, the long-integer work on a
+probabilities target while reading it); the report's `work` is the amount
+charged, `W` itself for a valid certificate. Raise the budget with
+`--max-work N` or `qcert.Limits(work_budget=N)`, the other limits with
+`qcert.Limits(...)`. Exceeding a limit gives `unsupported`, never a guess.
+There is no option that skips a check.
 
 An internal error is reported as `unsupported` with reason `internal_error`.
 
@@ -88,7 +95,6 @@ Where the specification leaves a choice, qcert takes the stricter one:
 - Evidence of a known type that is not the form the claim takes is `malformed`.
 - A source file passed for a circuit that has no `source` member is
   `source_mismatch`.
-- The simulation limits are the table of section 11 (`2^22`, `2^26`).
 
 ## Development
 

@@ -41,7 +41,7 @@ def main(argv: list | None = None) -> int:
     cmd.add_argument("--source", action="append", default=[], metavar="NAME=PATH",
                      help="compare the source file of circuit NAME (hash and size)")  # fmt: skip
     cmd.add_argument("--max-work", type=int, default=Limits().work_budget, metavar="N",
-                     help="work budget in ring-coefficient operations (default 2^30)")  # fmt: skip
+                     help="work budget in ring-coefficient operations (default 2^32)")  # fmt: skip
     args = parser.parse_args(argv)
 
     limits = Limits(work_budget=args.max_work)

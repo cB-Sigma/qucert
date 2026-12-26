@@ -109,7 +109,10 @@ def _run(data: bytes, sources: dict, limits: Limits, report: dict) -> None:
     report["ring_order"] = N
 
     # Claim (sections 8 and 9).
-    if not verify(cert["claim"], cert["evidence"], Context(circuits, N, deltas, limits), report):
+    ctx = Context(circuits, N, deltas, limits)
+    proven = verify(cert["claim"], cert["evidence"], ctx, report)
+    report["work"] = ctx.work  # section 11: the work charged; W itself whenever the check is valid
+    if not proven:
         raise Invalid("not_proven", "the test for the claimed verdict does not hold")
 
 

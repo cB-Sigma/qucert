@@ -34,20 +34,23 @@ class Context:
         self.work = 0
 
     def need(self, n: int, columns_log2: int, what: str) -> None:
-        """Section 11 simulation limits: 2^n d (4^n d) and 2^n d^2 (4^n d^2)."""
+        """Section 11 simulation limits on the n wires of a simulated circuit: n <= 14, 2^n d <= 2^22 and
+        2^n d^2 <= 2^26 for a state (columns_log2 = 0); n <= 7, 4^n d and 4^n d^2 for a unitary (= n)."""
         bits = n + columns_log2  # n <= 64, so 1 << bits is harmless
         lim = self.limits
-        if (self.d << bits) > lim.max_coefficients or (self.d * self.d << bits) > lim.max_ring_work:
+        cap = lim.max_unitary_qubits if columns_log2 else lim.max_state_qubits
+        if n > cap or (self.d << bits) > lim.max_coefficients or (self.d * self.d << bits) > lim.max_ring_work:
             raise Unsupported("resource_limit", f"{what} exceeds the simulation limits")
 
     def charge(self, operations: int) -> None:
-        """Section 11, total work: refuse before doing more than the budget."""
+        """Section 11, total work W: refuse before doing more than the budget.  The charges of a
+        complete check add up to W exactly (each S before its simulation, P while reading entries)."""
         self.work += operations
         if self.work > self.limits.work_budget:
             raise Unsupported("resource_limit", "work budget exceeded")
 
     def run(self, circuit: Circuit, start: dict) -> tuple[int, list]:
-        """One exact simulation, charged as gates * amplitudes * d * 4 before it starts."""
+        """One exact simulation, charged S = (gates + 1) * 2^n * d * 4 before it starts."""
         self.charge((len(circuit.gates) + 1) * (self.d << circuit.num_qubits) * 4)
         return simulate(circuit, self.N, start)
 
