@@ -44,7 +44,8 @@ class Context:
 
     def charge(self, operations: int) -> None:
         """Section 11, total work W: refuse before doing more than the budget.  The charges of a
-        complete check add up to W exactly (each S before its simulation, P while reading entries)."""
+        complete check add up to W exactly (each S before its simulation, P while reading entries, V after
+        reading a target vector)."""
         self.work += operations
         if self.work > self.limits.work_budget:
             raise Unsupported("resource_limit", "work budget exceeded")
@@ -231,6 +232,11 @@ def _verify_state(claim, evidence, ctx: Context, report: dict) -> bool:
         t_exp, t = _ring_array(target["amplitudes"], d, 1 << k, "claim.target.amplitudes")
         if all(vec is None for vec in t):
             raise malformed("claim.target: the zero vector is not a target")
+        # Section 11, V: the coefficients of a target vector can be long integers, and the norms and
+        # overlaps below multiply d^2 pairs of them per amplitude.  Charged before that work is done.
+        largest = max(abs(c) for vec in t if vec is not None for c in vec)
+        words = largest.bit_length() // 64 + 1
+        ctx.charge((d * d << n) * (words * words - 1))
     elif kind == "circuit":
         check_members(target, "claim.target", ("kind", "circuit", "logical_qubits"))
         t_circuit = _circuit(ctx, target["circuit"], "claim.target.circuit")

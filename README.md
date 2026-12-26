@@ -72,7 +72,8 @@ total work `W <= 2^32` ring-coefficient operations. `n` is the wire count of
 each simulated circuit (target circuits and witness simulations included),
 `d = ring_order / 2`. `W` is the specification's estimate, which qcert charges
 as it goes (each simulation before it runs, the long-integer work on a
-probabilities target while reading it); the report's `work` is the amount
+probabilities target or a target vector once it has been read); the report's
+`work` is the amount
 charged, `W` itself for a valid certificate. Raise the budget with
 `--max-work N` or `qcert.Limits(work_budget=N)`, the other limits with
 `qcert.Limits(...)`. Exceeding a limit gives `unsupported`, never a guess.

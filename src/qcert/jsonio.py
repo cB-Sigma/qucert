@@ -15,21 +15,44 @@ from .errors import malformed
 MAX_DEPTH = 32  # section 11: JSON nesting depth
 _INT_BOUND = 2**53  # section 2: every JSON number v has |v| < 2^53
 
-# A string literal or a bracket.  On any prefix that is valid JSON this
-# tokenises exactly as a JSON parser does, so the depth counted here is at
-# least the depth the real parser reaches before it stops.
-_TOKEN = re.compile(rb'"(?:[^"\\]|\\.)*"|[\[\]{}]', re.S)
+# The next bracket or string delimiter.  A single character class: no
+# backtracking, so the scan below is linear in the size of the input.
+_STRUCTURAL = re.compile(rb'[\[\]{}"]')
 
 
 def _check_depth(data: bytes) -> None:
+    """Refuse nesting deeper than MAX_DEPTH before the (recursive) parser runs.
+
+    Brackets are counted outside string literals.  On any prefix that is valid
+    JSON this tokenises exactly as a JSON parser does, so the depth counted
+    here is at least the depth the real parser reaches before it stops.  The
+    scan is linear for every input: a closing quote is found with bytes.find,
+    and the backslashes before it are counted once (an odd number escapes it).
+    """
     depth = 0
-    for match in _TOKEN.finditer(data):
+    pos = 0
+    while True:
+        match = _STRUCTURAL.search(data, pos)
+        if match is None:
+            return
         first = data[match.start()]
-        if first in b"[{":
+        pos = match.end()
+        if first == 0x22:  # a string: skip to its closing quote
+            while True:
+                end = data.find(b'"', pos)
+                if end < 0:
+                    return  # unterminated string: the parser rejects the text
+                run = end
+                while run > pos and data[run - 1] == 0x5C:
+                    run -= 1
+                pos = end + 1
+                if (end - run) % 2 == 0:
+                    break
+        elif first in b"[{":
             depth += 1
             if depth > MAX_DEPTH:
                 raise malformed(f"JSON nesting deeper than {MAX_DEPTH}")
-        elif first in b"]}":
+        else:
             depth -= 1
 
 
@@ -89,7 +112,12 @@ def _escape(match: re.Match) -> str:
     return _ESCAPES.get(ch) or f"\\u{ord(ch):04x}"
 
 
-def _emit(value, out: list) -> None:
+_FLUSH = 1 << 16  # pieces held before a streaming consumer is handed them
+
+
+def _emit(value, out: list, drain=None) -> None:
+    """Append the canonical form of `value` to `out`, piece by piece.  With `drain`, a function that
+    consumes and empties `out`, the pieces are handed over as they accumulate."""
     if value is None:
         out.append("null")
     elif value is True:
@@ -107,7 +135,9 @@ def _emit(value, out: list) -> None:
         for i, item in enumerate(value):
             if i:
                 out.append(",")
-            _emit(item, out)
+            _emit(item, out, drain)
+            if drain is not None and len(out) >= _FLUSH:
+                drain(out)
         out.append("]")
     elif isinstance(value, dict):
         out.append("{")
@@ -116,21 +146,38 @@ def _emit(value, out: list) -> None:
                 out.append(",")
             _emit(key, out)
             out.append(":")
-            _emit(value[key], out)
+            _emit(value[key], out, drain)
+            if drain is not None and len(out) >= _FLUSH:
+                drain(out)
         out.append("}")
     else:
         raise malformed("value is not JSON")
+
+
+def _encode(pieces: list) -> bytes:
+    try:
+        return "".join(pieces).encode("utf-8")
+    except UnicodeEncodeError:  # a lone surrogate written as \udXXX
+        raise malformed("string is not valid Unicode") from None
 
 
 def canonical(value) -> bytes:
     """RFC 8785 canonical form of a parsed value (section 2)."""
     out: list = []
     _emit(value, out)
-    try:
-        return "".join(out).encode("utf-8")
-    except UnicodeEncodeError:  # a lone surrogate written as \udXXX
-        raise malformed("string is not valid Unicode") from None
+    return _encode(out)
 
 
 def sha256_hex(value) -> str:
-    return hashlib.sha256(canonical(value)).hexdigest()
+    """SHA-256 of the canonical form, hashed as it is produced: the canonical form of a large value
+    (a 64 MiB certificate) is never held in memory as a whole."""
+    digest = hashlib.sha256()
+
+    def drain(pieces: list) -> None:
+        digest.update(_encode(pieces))
+        pieces.clear()
+
+    out: list = []
+    _emit(value, out, drain)
+    drain(out)
+    return digest.hexdigest()

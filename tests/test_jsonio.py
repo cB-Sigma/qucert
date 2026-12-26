@@ -77,3 +77,45 @@ def test_depth_limit(opener, closer):
 
 def test_brackets_inside_strings_do_not_count():
     assert jsonio.parse(b'["' + b"[" * 100 + b'\\"{{{"]') == ["[" * 100 + '"{{{']
+
+
+def test_depth_scan_is_linear_in_escaped_quotes():
+    """An unterminated string full of escaped quotes used to cost quadratic time in the depth scan
+    (160 kB took two minutes). The scan is linear: megabytes take well under a second."""
+    import time
+
+    n = 1_000_000
+    hostile = [
+        b'{"a":"' + b'\\"' * n,  # never terminated
+        b'["' + b'\\"' * n + b"x",
+        b'"' + b"\\" * n + b'"' * n,
+        b"[" * 10 + b'"\\\\"' * n,
+        b'{"a":"' + b'\\"' * n + b'"}',  # valid JSON: one long string
+    ]
+    start = time.monotonic()
+    for data in hostile[:-1]:
+        with pytest.raises(Invalid):
+            jsonio.parse(data)
+    assert jsonio.parse(hostile[-1]) == {"a": '"' * n}
+    assert time.monotonic() - start < 20
+
+
+def test_depth_scan_ignores_brackets_in_strings_and_counts_the_rest():
+    deep = "[" * 40
+    assert jsonio.parse(json.dumps({"a": deep, "b": ["]" * 40, {"c": '\\"[[[[' * 20}]}).encode()) is not None
+    assert jsonio.parse(json.dumps(['\\', "[" * 40, '\\\\"', "{" * 40]).encode()) is not None
+    for text in ('"\\\\"' + "[" * 33 + "]" * 33, '["a\\"", ' + "[" * 32 + "]" * 32 + "]"):
+        with pytest.raises(Invalid, match="nesting"):
+            jsonio.parse(text.encode())
+
+
+def test_streamed_hash_is_the_hash_of_the_canonical_form():
+    import hashlib
+
+    rng = random.Random(5)
+    values = [random_value(rng) for _ in range(200)]
+    values += [list(range(200_000)), {"k": "\u00e9\n" * 70_000}, ["x"] * 70_000, [], {}, "", 0]
+    for value in values:
+        assert jsonio.sha256_hex(value) == hashlib.sha256(jsonio.canonical(value)).hexdigest()
+    with pytest.raises(Invalid):
+        jsonio.sha256_hex(["a"] * 70_000 + ["\ud800"])

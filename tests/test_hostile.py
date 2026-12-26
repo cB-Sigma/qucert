@@ -361,6 +361,10 @@ def spec_work(cert):
             D = math.lcm(D, b)
         L = D.bit_length() // 64 + 1
         work += m * L + 2 ** len(claim["qubits"]) * d * L
+    elif target["kind"] == "vector":  # V = 2^n d^2 (L(c)^2 - 1), c the largest |coefficient|
+        c = max(abs(int(v)) for element in target["amplitudes"]["elements"] for _, v in element)
+        L = c.bit_length() // 64 + 1
+        work += 2 ** claim["logical_qubits"] * d * d * (L * L - 1)
     return work
 
 
@@ -386,3 +390,56 @@ def test_charged_work_is_the_formula_of_section_11():
         assert result.report["work"] == spec_work(cert)
         assert qcert.check(cert, limits=Limits(work_budget=spec_work(cert))).ok
         assert reason(cert, limits=Limits(work_budget=spec_work(cert) - 1)) == "unsupported:resource_limit"
+
+
+def test_vector_target_long_integers_are_charged():
+    """Section 11, V: the long-integer work on a target vector counts toward the budget, before it is done."""
+    bell = circ(2, g("h", 0), g("x", 1, c=[(0, 1)]))
+    small = state(bell, vector([[[0, 1]], [], [], [[0, 1]]]), "pass", qubits=[0, 1])
+    assert qcert.check(small).report["work"] == spec_work(small) == 192  # single-word coefficients: V = 0
+    c = 2**63 + 1  # 64 bits: L = 2
+    scaled = state(bell, vector([[[0, str(c)]], [], [], [[0, str(c)]]]), "pass", qubits=[0, 1])
+    result = qcert.check(scaled)
+    assert result.ok and result.report["work"] == spec_work(scaled) == 192 + 4 * 16 * 3
+    assert qcert.check(scaled, limits=Limits(work_budget=384)).ok
+    assert reason(scaled, limits=Limits(work_budget=383)) == "unsupported:resource_limit"
+    below = 2**63 - 1  # 63 bits: L = 1
+    same = state(bell, vector([[[0, str(below)]], [], [], [[0, str(below)]]]), "pass", qubits=[0, 1])
+    assert qcert.check(same).report["work"] == 192
+    # with ancillas, n is the claim's logical_qubits
+    wide = state(circ(3, g("h", 0)), vector([[[0, str(c)]], [[0, str(c)]]]), "pass", qubits=[0], logical=1)
+    assert qcert.check(wide).ok and qcert.check(wide).report["work"] == spec_work(wide) == 2 * 8 * 16 + 2 * 16 * 3
+
+
+def test_a_large_vector_target_is_refused_before_the_work():
+    """A megabyte of 4000-digit coefficients at d = 512 would take minutes of long multiplications under a
+    simulation charge of a few thousand operations: it is refused by the budget instead."""
+    import time
+
+    k = 8  # rz(pi / 2^8): N = 2^10, d = 512
+    d = 2 ** (k + 1)
+    big = "1" + "0" * 3998 + "7"  # 13285 bits: L = 208
+    elements = [[[j, big] for j in range(d)] for _ in range(2)]
+    cert = state(circ(1, g("rz", 0, a=[(1, k)]), g("h", 0)), vector(elements), "fail", qubits=[0],
+                 ring_order=4 * 2**k)
+    start = time.monotonic()
+    result = qcert.check(cert)
+    assert (result.status, result.reason) == ("unsupported", "resource_limit")
+    assert time.monotonic() - start < 20
+    # the charge is the specified one: V = 2 * d^2 * (L^2 - 1) with L = 13285 // 64 + 1
+    work = spec_work(cert)
+    assert work == 3 * 2 * d * 4 + 2 * d * d * (208**2 - 1) > 2**32
+    # a smaller instance is within the budget: the work is done and the claim decided
+    k = 3
+    d = 2 ** (k + 1)
+    elements = [[[j, big] for j in range(d)] for _ in range(2)]  # proportional to (1, 1), like the state
+    cert = state(circ(1, g("rz", 0, a=[(1, k)]), g("h", 0)), vector(elements), "pass", qubits=[0],
+                 ring_order=4 * 2**k)
+    result = qcert.check(cert)
+    assert result.ok and result.report["work"] == spec_work(cert) == 3 * 2 * d * 4 + 2 * d * d * (208**2 - 1)
+    elements[1][0][1] = "1" + "0" * 3998 + "8"  # no longer proportional, by a relative 1e-3999
+    cert = state(circ(1, g("rz", 0, a=[(1, k)]), g("h", 0)), vector(elements), "pass", qubits=[0],
+                 ring_order=4 * 2**k, atol=[0, 1])
+    assert reason(cert) == "invalid:not_proven"
+    cert["claim"]["verdict"] = "fail"
+    assert qcert.check(seal(cert)).ok
