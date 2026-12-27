@@ -147,8 +147,8 @@ An internal error is reported as `unsupported` with reason `internal_error`.
 
 qucert was written from the specification alone, and wherever the text left
 a choice it took the stricter one and wrote the choice down here. Those notes
-were reported back, and the specification now settles them: section 28 of
-[docs/certificates.md](https://github.com/cB-Sigma/qassert/blob/main/docs/certificates.md)
+were reported back, and the specification now settles them:
+[section 28 of docs/certificates.md](https://github.com/cB-Sigma/qassert/blob/main/docs/certificates.md#28-clarifications-within-11)
 ("Clarifications within 1.1") lists each point with the section that decides
 it. They are clarifications of version 1.1, not a new version. The list below
 says, for every earlier note, where it is settled and whether qucert had to
