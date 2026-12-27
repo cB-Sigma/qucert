@@ -1,10 +1,8 @@
 # qucert
 
 An independent checker for [qassert](https://github.com/cB-Sigma/qassert)
-proof certificates. qucert checks certificates in the qcert format, version 1.x
+proof certificates. qucert checks certificates in the qucert format, version 1.x
 (spec: [docs/certificates.md](https://github.com/cB-Sigma/qassert/blob/main/docs/certificates.md)).
-The tool is named qucert; the certificate format, and its `qcert_version` field, keep
-the name qcert.
 
 A certificate is a JSON file holding one or two gate lists and one claim about
 them ("this circuit prepares that state within `atol`", "these two circuits

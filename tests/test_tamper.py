@@ -95,7 +95,7 @@ def test_changes_with_new_hashes_never_crash(name):
             assert result.status == "invalid"
         if path == ("claim", "verdict"):
             assert result.status == "invalid"
-        if path == ("qcert_version",):
+        if path == ("qucert_version",):
             assert result.status != "valid"
         if new == "<added>" and isinstance(at(changed, path), dict) and top not in harmless and path != ("circuits",):  # (a member of circuits is a circuit)
             assert (result.status, result.reason) == ("unsupported", "unknown_member"), path
@@ -136,11 +136,11 @@ def test_specific_tampering():
     assert changed(lambda c: c["angle_rule"].update(max_k=25)).reason == "malformed"
     assert changed(lambda c: c["angle_rule"].update(name="ulp4")).reason == "angle_rule_name"
     assert changed(lambda c: c["angle_rule"].update(mode=1)).reason == "unknown_member"
-    assert changed(lambda c: c.update(qcert_version="1.7")).ok  # any 1.x is processed
-    assert changed(lambda c: c.update(qcert_version="2.0")).reason == "version"
-    assert changed(lambda c: c.update(qcert_version="0.9")).reason == "version"
+    assert changed(lambda c: c.update(qucert_version="1.7")).ok  # any 1.x is processed
+    assert changed(lambda c: c.update(qucert_version="2.0")).reason == "version"
+    assert changed(lambda c: c.update(qucert_version="0.9")).reason == "version"
     for bad in ("1", "1.0.0", "01.0", "1.00", " 1.0", "1.x", 1, None):
-        assert changed(lambda c: c.update(qcert_version=bad)).reason == "malformed", bad
+        assert changed(lambda c: c.update(qucert_version=bad)).reason == "malformed", bad
     assert changed(lambda c: c["circuits"].update(c={"num_qubits": 1, "gates": []})).reason == "malformed"
     assert changed(lambda c: c["circuits"].update(B=c["circuits"].pop("b"))).reason == "malformed"
     assert changed(lambda c: c["circuits"]["a"]["gates"][0]["a"][0].__setitem__(2, "3fe921fb54442d19")).ok

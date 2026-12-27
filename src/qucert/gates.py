@@ -1,4 +1,4 @@
-"""Circuits: parsing, the gate vocabulary qcert-gates-1, exact simulation
+"""Circuits: parsing, the gate vocabulary qucert-gates-1, exact simulation
 (spec sections 4 and 6)."""
 
 from __future__ import annotations

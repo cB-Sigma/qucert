@@ -61,7 +61,7 @@ def random_json(rng, depth=0):
     if rng.random() < 0.5:
         return [random_json(rng, depth + 1) for _ in range(rng.randrange(4))]
     keys = ["type", "kind", "g", "q", "c", "a", "num_qubits", "gates", "sha256", "claim", "evidence", "circuits",
-            "qcert_version", "angle_rule", "ring_order", "exponent", "elements", "power", "x", "y", "s"]
+            "qucert_version", "angle_rule", "ring_order", "exponent", "elements", "power", "x", "y", "s"]
     return {rng.choice(keys): random_json(rng, depth + 1) for _ in range(rng.randrange(5))}
 
 
@@ -96,7 +96,7 @@ def test_fuzz_top_level_values():
     rng = random.Random(8)
     for value in JUNK + [random_json(rng) for _ in range(2000)]:
         sane(qucert.check(json.dumps(value).encode()))
-    for data in (b"", b"\x00", b"\xff\xfe", b"{}", b"[]", b"null", b'{"qcert_version":"1.0"}', b" " * 1000,
+    for data in (b"", b"\x00", b"\xff\xfe", b"{}", b"[]", b"null", b'{"qucert_version":"1.0"}', b" " * 1000,
                  b'{"sha256":' * 40, bytes(range(256))):
         assert sane(qucert.check(data)).status == "invalid"
 

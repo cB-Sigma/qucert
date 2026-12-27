@@ -16,7 +16,7 @@ from .num import sha256_string, small_int
 
 _VERSION = re.compile(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)")
 _NAME = re.compile(r"[a-z][a-z0-9_]{0,31}")
-_REQUIRED = ("qcert_version", "angle_rule", "ring_order", "circuits", "claim", "evidence", "sha256")
+_REQUIRED = ("qucert_version", "angle_rule", "ring_order", "circuits", "claim", "evidence", "sha256")
 _OPTIONAL = ("generator", "context")
 NOTE = ("Checked: the claim about the gate lists in the certificate. Not checked: that those gate "
         "lists are a faithful lowering of any source circuit.")  # fmt: skip
@@ -34,10 +34,10 @@ def _run(data: bytes, sources: dict, limits: Limits, report: dict) -> None:
         raise malformed("a certificate is a JSON object")
 
     # Version (section 12), before anything a later version might have changed.
-    version = cert.get("qcert_version")
+    version = cert.get("qucert_version")
     if not isinstance(version, str) or not _VERSION.fullmatch(version):
-        raise malformed("qcert_version must be a string '<major>.<minor>'")
-    report["qcert_version"] = version
+        raise malformed("qucert_version must be a string '<major>.<minor>'")
+    report["qucert_version"] = version
     if version.split(".")[0] != "1":
         raise Unsupported("version", f"certificate major version {version.split('.')[0][:20]} is not 1")
 

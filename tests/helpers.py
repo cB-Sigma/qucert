@@ -58,7 +58,7 @@ def f64(x: float) -> str:
 
 def cert(circuits: dict, claim: dict, evidence: dict, ring_order=8, max_k=10, **extra) -> dict:
     return seal({
-        "qcert_version": "1.0",
+        "qucert_version": "1.0",
         "angle_rule": {"name": "ulp8-grid20", "max_k": max_k},
         "ring_order": ring_order,
         "circuits": circuits,

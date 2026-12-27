@@ -25,7 +25,7 @@ def test_exit_codes(capsys, tmp_path):
     code, out, _ = run(capsys, "check", BAD)
     assert code == 1 and "invalid (not_proven)" in out
     future = tmp_path / "v2.json"
-    future.write_text('{"qcert_version": "2.0"}')
+    future.write_text('{"qucert_version": "2.0"}')
     code, out, _ = run(capsys, "check", str(future))
     assert code == 2 and "unsupported (version)" in out
     code, out, err = run(capsys, "check", str(tmp_path / "missing.json"))
