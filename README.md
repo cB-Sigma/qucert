@@ -2,7 +2,7 @@
 
 An independent checker for [qassert](https://github.com/cB-Sigma/qassert)
 proof certificates. qucert checks certificates in the qucert format, versions
-1.0, 1.1 and 1.2
+1.0, 1.1, 1.2 and 1.3
 (spec: [docs/certificates.md](https://github.com/cB-Sigma/qassert/blob/main/docs/certificates.md)).
 
 A certificate is a JSON file holding one or two gate lists and one claim about
@@ -29,6 +29,7 @@ What a certificate can prove depends on its evidence:
 | `stabilizer-tableau` | 1.1 | Clifford circuits, up to 16384 qubits | Pauli propagation |
 | `phase-polynomial` | 1.1 | `x`, `cx`, `swap` and diagonal gates, any angle, up to 16384 qubits | exact canonical form |
 | `zx-rewrite` | 1.2 | equivalence up to a global phase: any gate (a controlled gate on at most 6 qubits), any angle, up to 16384 qubits | builds the ZX diagram of "`a`, then the inverse of `b`" itself and replays the certificate's derivation step by step, testing each rule's condition exactly |
+| `zx-rewrite` with the rule `pp` | 1.3 | the same, and identities that hold because a phase polynomial is trivial (spider nests: `c3x` against itself, Grover diffusion with other targets) | the eighth rule re-phases the leaves of phase gadgets; its condition (the coefficients `c_M` of section 40.2 are even integers) is decided on integers |
 
 ## Install
 
@@ -115,15 +116,17 @@ phase, a witness, a symbol) makes a certificate `invalid`, never wrongly
 | `phasepoly.py` | evidence `phase-polynomial` | 21 |
 | `binary64.py` | IEEE 754 binary64 with integers and rationals | 22.2 |
 | `qasm.py` | the source text profile `qasm2-flat`: parser and lowering | 22 |
-| `zx.py` | evidence `zx-rewrite`: diagrams and phases, the translation of a gate list, the seven rules, the replay | 29 - 34 |
-| `checker.py` | the procedure in order; results and report | 2, 10, 12, 16.1, 23, 29 |
+| `zx.py` | evidence `zx-rewrite`: diagrams and phases, the translation of a gate list, the seven rules, the replay; the rule `pp` of 1.3 | 29 - 34, 40 - 42 |
+| `checker.py` | the procedure in order; results and report; the feature `zx-pp` | 2, 10, 12, 16.1, 23, 29, 39 |
 | `cli.py` | command line | 10 |
 
 A file with `"qucert_version": "1.0"` takes exactly the path it took before
 1.1 existed: none of the 1.1 modules is reached. A file with minor version 1
 takes the path it took before 1.2 existed: `zx-rewrite` is not a feature
 there (`unsupported`, `feature`) and not an evidence type (`unsupported`,
-`evidence_type`).
+`evidence_type`). A file with minor version 2 takes the path it took before
+1.3 existed: `zx-pp` is not a feature there (`unsupported`, `feature`) and
+`pp` is not a rule (`unsupported`, `rewrite_rule`).
 
 ## Limits
 
@@ -174,6 +177,22 @@ it, with `unsupported` (`resource_limit`), without allocating anything
 now). What a check can take within the limits is then linear in the size of
 the file: the largest diagram, 2.8 million spiders and 4.2 million edges,
 needs a file of 45 MB and about 2.7 GB.
+
+For the rule `pp` of version 1.3 the limit and the work are those of
+section 42: a step has at most `T <= 2^22` *terms* (the pairs of an entry and
+a set of spiders that condition (B) sums over), and its work is
+`1 + sum_i deg(h_i) + T`, under the same budget. `T` is computed in closed
+form from the degrees of the hubs and the denominators of the differences,
+with exact binomials and without forming a set, and is tested before the
+step is charged; a step over the limit is refused with `unsupported`
+(`resource_limit`) without allocating anything (a hub with 200000
+neighbours and a difference `pi / 2^29` is refused in 10 ms).
+`qucert.Limits(max_zx_pp_terms=N)` raises the limit. The sets are formed
+grouped by their smallest spider, so at most the sums of one spider's sets
+are held at a time. A step at the limit takes about half a second
+(`8` gadgets with the phase `pi/4` on the same 146 spiders, `T = 4150488`,
+is accepted in 0.4 s; 4 gadgets with `pi/2` on 1447 spiders, `T = 4190512`,
+in 0.4 s); the examples of section 44 take 0.3 to 3 ms each.
 
 An internal error is reported as `unsupported` with reason `internal_error`.
 
@@ -336,6 +355,87 @@ How 1.2 is tested (`tests/test_zx*.py`, standard library only):
   false claim with the same steps), which it must reject; the same rewriter
   on false claims never reaches the identity diagram.
 
+### 1.3
+
+Part IV (sections 39 to 45: the feature `zx-pp` and the rule `pp`) was
+implemented from its text alone, without reading qassert's implementation;
+the examples of `docs/examples/v1.3` were used afterwards, as black-box test
+vectors (`tests/data/examples/v1.3`), and every one gives its documented
+result (and, for the valid ones, the documented steps and `W`). Section 41
+settles most points of detail in its own table; qucert follows each. Where
+the text still left a choice, qucert took the reading below; each rejects
+whatever the other reading rejects.
+
+| # | point | sections | qucert's reading | why |
+|---|---|---|---|---|
+| 1 | which rule set applies | 39.1, 41 | the minor version alone: 2 has the seven rules (a step `pp` is `unsupported`, `rewrite_rule`, in point 2), 3 and higher the eight; a minor above 3 is processed by the rules of 1.3 | as stated in 39.1 |
+| 2 | when `zx-pp` is *used* | 39.1, 41 | only in a file of minor version 3 or higher, when `evidence` is an object, its `type` the string `zx-rewrite`, its `steps` an array, and some element of it a non-empty array whose first element is the string `pp`, whatever else the step is (`["pp"]`, `["pp", 5]` count). A step whose first element is `["pp"]` or `"PP"` does not | 39.1 defines it on the JSON value; a minor-2 file "does not use the feature, which its version does not have" |
+| 3 | `zx-pp` in `requires` of a file of minor version 1 or 2 | 16.1, 39.1 | `unsupported` (`feature`) in step 3 of 16.1, also when the list is malformed otherwise or the file has no `pp` step; in a 1.0 file `requires` itself is `unsupported` (`unknown_member`) | 39.1 |
+| 4 | the order of the tests inside one entry | 40.1, 41 | `g`, then `k`, then `m` (the range of `m` depends on `k`), then lowest terms; strict ascent once all entries are read. Every failure is `malformed`, so only the message depends on the order | 41 makes all of it `malformed` in point 2 |
+| 5 | an integer of `2^53` or more as `g` (or anywhere) | 3, 11, 41 | refused by the JSON parser already (section 3: a JSON number is below `2^53`), so `malformed` before the version is read, and the report has no `work`. 41 names it among the failures of point 2; the status and code are the same | the limit of section 3 applies to every JSON number; nothing of part IV can relax it |
+| 6 | `sum_i deg(h_i)` in the work | 40.4 | over *all* entries, also those with `delta_i = 0` (which have no terms) | the formula sums over every `i`; the example `invalid/pp-not-constant.json` agrees (`W = 66`, with the degree of the hub of the entry whose difference is 0) |
+| 7 | the limit on `T` | 40.4, 42 | inclusive (`T = 2^22` is allowed, `2^22 + 1` is not); `T` is a partial sum when it is over the limit (the sum stops); a refused step reports the work before it and its index (`failed_step`) | "`T <= 2^22`"; 41 on the reported work; 33 asks for the index for `resource_limit` |
+| 8 | raising the limit on `T` | 34, 42 | `Limits.max_zx_pp_terms`, default `2^22`; like the other limits it can be raised, never lowered below the specified value by default | 34 allows options that raise limits; the MUSTs of 42 hold for the defaults |
+| 9 | (A) for a step with an entry that is no vertex, a boundary vertex, or not a leaf, together with a later entry over the limit on `T` | 40.4, 41 | `invalid` (`rewrite_step`): all of (A) is decided before `T` is computed | 40.4, and "nothing is charged before all of (A) holds" |
+| 10 | which `d_i` and which `e_i` | 40.2, 41 | `d_i` as held (reduced to `[0, 2)`), `delta_i` reduced modulo 2 again, `e_i` from `delta_i` in lowest terms | as settled in 41 |
+| 11 | a `d_i` that is not dyadic | 30.2, 34 | cannot happen (every `d` of a phase is dyadic); if it did, an internal error (`unsupported`), not a verdict | 30.2 |
+| 12 | the report | 33, 41 | no new member: `steps`, `work` and `failed_step` as for the seven rules | 41: "the reports of 33 are as there" |
+
+Nothing in part IV was found unsound. The proof of 40.5 was followed step by
+step, and the tests check its two directions independently: on random
+diagrams with gadgets (hubs of phase 0 and `pi`, hubs joined to each other
+or to the boundary, second leaves, gadgets on no spider and on equal sets,
+leaves with radian parts, entries that name non-leaves, hubs, boundary
+vertices and missing numbers), qucert accepts a step exactly when the
+restated (A) holds and the phase polynomial is the same function of the
+bits *by brute force over every assignment*, and then the tensor of the
+diagram (`tests/zxeval.py`) is the same before and after with the factor 1.
+Two remarks on the text, neither of which affects a result:
+
+- 42 says that the entries of a step that passes (A) are at most as many as
+  the diagram has spiders; by 40.5 the `2j` leaves and hubs are distinct,
+  so they are at most half as many.
+- The JSON schema of 1.3 does not express that `zx-pp` needs minor version
+  3 and a `pp` step, or the lowest terms and the ascent of the entries
+  (a schema cannot); the text does, and qucert follows the text.
+
+How 1.3 is tested (`tests/test_zx_pp.py`, `tests/zxpp.py`):
+
+- soundness on random diagrams with gadgets, as above (thousands of steps,
+  some hundreds that change a phase, each checked as a tensor); the
+  criterion against (B) restated with fractions and against brute force on
+  gadgets on up to 8 spiders with denominators up to `2^5`, and
+  exhaustively on the nests of one and two spiders;
+- the order of the tests and the work reported in each failure path: (A)
+  (nothing charged, whatever the limits), `T` over the limit (nothing
+  charged), the budget (the charge included), (B) (the charge included),
+  and the combinations of two failures;
+- the limit on `T` at the boundary (`T = 2^22` decided, `2^22 + 1` refused,
+  and decided again with the limit raised), the closed form of `T` against
+  `math.comb`, and `3^m - 2^m - 1` for the nests of 42;
+- every malformed form of a step and of an entry (`k = 30`, `m = 2^(k+1)`,
+  even `m`, booleans and strings, three or four elements, unsorted,
+  repeated leaves) is `malformed` before the replay;
+- the version and feature matrix (1.0 to 1.4 files, with and without
+  `zx-pp`, with and without a `pp` step), the detection of the feature on
+  the JSON shape, and the 1.2 examples unchanged;
+- hostile steps: hubs with 200000 neighbours and differences `pi / 2^29`,
+  many entries that together go over the limit, are refused before anything
+  is allocated (measured with `tracemalloc`), and 200000 entries that fail
+  (A) in a certificate;
+- every example of `docs/examples/v1.3` with its documented result, steps,
+  `W`, failing step, a budget of `W` and `W - 1`, the answers of older
+  versions, and its source files;
+- end to end: a small search of the tests' own (`tests/zxpp.py`: the greedy
+  rewriter of 1.2, then a `pp` step that sets the admissible gadgets to 0
+  when the brute-force polynomial allows it) finds proofs for `c3x`, `c3z`,
+  `c3y`, `c4x`, a `swap` with two controls and `c3x` with open controls
+  against themselves, which qucert accepts (for `c3x` the same 35 steps and
+  `W = 427` as qassert's example, found independently); their mutants (a
+  leaf left at `pi/4`, a gadget left out, unsorted entries, the `pp` step
+  dropped, version 1.2, `requires` without `zx-pp`, a false claim with the
+  same steps) are rejected, and the search never proves a false claim.
+
 ### A soundness bug that the cross-check found
 
 Revisions of qucert before this fix could return `valid` for a false
@@ -360,8 +460,8 @@ $ .venv/bin/pytest
 
 `numpy` (in the `dev` extra) is used only by some tests (`tests/test_gates.py`
 and a few others) for floating-point cross-checks; without it those tests are
-skipped. It is never imported at run time. The tests of version 1.2 do not
-need it.
+skipped. It is never imported at run time. The tests of versions 1.2 and 1.3
+do not need it.
 
 ## License
 

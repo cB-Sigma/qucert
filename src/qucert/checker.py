@@ -4,7 +4,9 @@ order; source texts; claim.
 
 A file with qucert_version "1.0" is checked by the rules of part I alone (`v11` false below): it takes
 exactly the path it took before version 1.1 existed.  A file with minor version 1 is checked by parts I
-and II exactly as before version 1.2 existed; minor version 2 or higher adds part III (`v12`)."""
+and II exactly as before version 1.2 existed; minor version 2 adds part III (`v12`) exactly as before
+version 1.3 existed; minor version 3 or higher adds part IV (`v13`): the feature `zx-pp` and the rule
+`pp` of evidence `zx-rewrite`."""
 
 from __future__ import annotations
 
@@ -26,6 +28,7 @@ _REQUIRED = ("qucert_version", "angle_rule", "ring_order", "circuits", "claim", 
 _OPTIONAL = ("generator", "context")
 FEATURES = ("rational-angles", "source-text", "wide")  # section 16.1
 FEATURES_12 = FEATURES + ("zx-rewrite",)  # section 29.1, in byte order
+FEATURES_13 = FEATURES + ("zx-pp", "zx-rewrite")  # section 39.1, in byte order
 # Section 16.2: evidence type -> (verifier of a state claim or None, verifier of an equivalence).
 EVIDENCE_11 = {
     "interval": (interval.verify_state, interval.verify_equivalence),
@@ -62,10 +65,10 @@ def _run(data: bytes, sources: dict, limits: Limits, report: dict) -> None:
         raise Unsupported("version", f"certificate major version {version.split('.')[0][:20]} is not 1")
 
     # A 1.0 file is checked by part I alone; minor version 1 by parts I and II (section 16.1); minor
-    # version 2 or higher by parts I, II and III (section 29.1).
+    # version 2 by parts I, II and III (section 29.1); minor version 3 or higher by parts I to IV (39.1).
     minor = int(version.split(".")[1])
-    v11, v12 = minor >= 1, minor >= 2
-    known = FEATURES_12 if v12 else FEATURES
+    v11, v12, v13 = minor >= 1, minor >= 2, minor >= 3
+    known = FEATURES_13 if v13 else FEATURES_12 if v12 else FEATURES
 
     # Top-level structure (section 2).  In a 1.1 file the member names and `requires` come before
     # anything else is validated, and an unknown one is 'unsupported' (16.1, order of checks).
@@ -131,12 +134,15 @@ def _run(data: bytes, sources: dict, limits: Limits, report: dict) -> None:
     circuits = {name: parse_circuit(raw, f"circuits.{name}", limits.max_gates, v11)
                 for name, raw in circuits_raw.items()}  # fmt: skip
     if v11:  # 16.1: requires is exactly the set of features the file uses
+        zx_evidence = isinstance(cert["evidence"], dict) and cert["evidence"].get("type") == "zx-rewrite"
         used = {
             "rational-angles": any(c.has_rad for c in circuits.values()),
             "source-text": any(c.source is not None and "text" in c.source for c in circuits.values()),
             "wide": any(c.num_qubits > MAX_QUBITS for c in circuits.values()),
+            # 39.1: a step named pp, decided on the JSON value alone (a name a file below minor 3 cannot list)
+            "zx-pp": v13 and zx_evidence and _has_pp_step(cert["evidence"].get("steps")),
             # 29.1: evidence of type zx-rewrite (a name a minor-1 file cannot list: see above)
-            "zx-rewrite": v12 and isinstance(cert["evidence"], dict) and cert["evidence"].get("type") == "zx-rewrite",
+            "zx-rewrite": v12 and zx_evidence,
         }
         if features != tuple(name for name in known if used[name]):
             raise malformed("requires must list exactly the features the file uses")
@@ -172,7 +178,7 @@ def _run(data: bytes, sources: dict, limits: Limits, report: dict) -> None:
     # Claim (sections 8 and 9; sections 16.2 and 18 to 21 for the evidence of version 1.1; 33 for 1.2).
     ctx = Context(circuits, N, deltas, limits)
     try:
-        proven = _verify(cert["claim"], cert["evidence"], ctx, report, v11, v12, features)
+        proven = _verify(cert["claim"], cert["evidence"], ctx, report, v11, v12, v13, features)
     finally:
         report["work"] = ctx.work  # sections 11, 23: the work charged; W itself whenever the check is valid
     if proven is None:  # section 17
@@ -196,11 +202,19 @@ def _check_text(name: str, circuit, raw_gates: list, max_k: int, limits: Limits)
         raise Invalid("source_mismatch", f"circuit {name!r} is not the lowering of its source text")
 
 
-def _verify(claim, evidence, ctx: Context, report: dict, v11: bool, v12: bool, features: tuple):
+def _has_pp_step(steps) -> bool:
+    """39.1, feature zx-pp: `steps` is a JSON array, and some element of it is a non-empty JSON array
+    whose first element is the string "pp".  Nothing else of the evidence is looked at."""
+    return isinstance(steps, list) and any(
+        isinstance(step, list) and step and isinstance(step[0], str) and step[0] == "pp" for step in steps
+    )
+
+
+def _verify(claim, evidence, ctx: Context, report: dict, v11: bool, v12: bool, v13: bool, features: tuple):
     """True: proven.  False: not proven / refuted.  None: undecided (section 17)."""
     kind = evidence.get("type") if isinstance(evidence, dict) else None
     if v12 and kind == "zx-rewrite":
-        return _verify_zx(claim, evidence, ctx, report)
+        return _verify_zx(claim, evidence, ctx, report, v13)
     if not v11 or not isinstance(kind, str) or kind not in EVIDENCE_11:
         # 16.2: a 1.0 evidence type in a file that has an angle in radians or a wide circuit is malformed.
         if isinstance(kind, str) and kind in EVIDENCE_MEMBERS and ("rational-angles" in features or "wide" in features):
@@ -221,8 +235,8 @@ def _verify(claim, evidence, ctx: Context, report: dict, v11: bool, v12: bool, f
     return verifier(parsed, evidence, ctx, report)
 
 
-def _verify_zx(claim, evidence, ctx: Context, report: dict) -> bool:
-    """Section 33.  An unknown member of the evidence is decided first (16.1: unsupported before
+def _verify_zx(claim, evidence, ctx: Context, report: dict, v13: bool) -> bool:
+    """Section 33 (with section 41 for a file of minor version 3 or higher).  An unknown member of the evidence is decided first (16.1: unsupported before
     malformed), then the claim (point 1), then the rest in the order of section 33.  A wide circuit is
     allowed with this evidence (29.2)."""
     report["evidence"] = "zx-rewrite"
@@ -233,7 +247,7 @@ def _verify_zx(claim, evidence, ctx: Context, report: dict) -> bool:
         raise Unsupported("claim_type", f"unknown claim type {claim['type'][:40]!r}")
     if claim["type"] == "state":  # 29.2
         raise malformed("evidence 'zx-rewrite' does not go with a state claim")
-    return zx.verify_equivalence(parse_equivalence(claim, ctx, report), evidence, ctx, report)
+    return zx.verify_equivalence(parse_equivalence(claim, ctx, report), evidence, ctx, report, v13)
 
 
 def check_bytes(data: bytes, *, sources: dict | None = None, limits: Limits | None = None) -> Result:

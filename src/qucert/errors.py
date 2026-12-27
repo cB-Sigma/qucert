@@ -60,6 +60,8 @@ class Limits:
     max_zx_steps: int = 2**22
     max_zx_spiders: int = 2**22  # spiders of a diagram at any time (the translation's and those of `unfuse`)
     max_zx_edges: int = 2**22  # edges of a diagram: after a primitive of the translation, after a step
+    # Section 42 (the rule pp of version 1.3).
+    max_zx_pp_terms: int = 2**22  # T of one pp step: the pairs (entry, set) that condition (B) sums over
 
 
 @dataclass(frozen=True)

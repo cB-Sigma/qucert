@@ -92,6 +92,7 @@ jobs:
           /tmp/wheel-env/bin/qucert --version
           /tmp/wheel-env/bin/qucert check tests/data/examples/*.json
           /tmp/wheel-env/bin/qucert check tests/data/examples/v1.2/*.json tests/data/examples/v1.2/emitted/*.json
+          /tmp/wheel-env/bin/qucert check tests/data/examples/v1.3/*.json tests/data/examples/v1.3/emitted/*.json
           set +e
           /tmp/wheel-env/bin/qucert check tests/data/examples/invalid/*.json
           code=$?
@@ -136,6 +137,7 @@ jobs:
         run: |
           /tmp/clean-env/bin/qucert check tests/data/examples/*.json
           /tmp/clean-env/bin/qucert check tests/data/examples/v1.2/*.json tests/data/examples/v1.2/emitted/*.json
+          /tmp/clean-env/bin/qucert check tests/data/examples/v1.3/*.json tests/data/examples/v1.3/emitted/*.json
           set +e
           /tmp/clean-env/bin/qucert check tests/data/examples/invalid/*.json
           code=$?

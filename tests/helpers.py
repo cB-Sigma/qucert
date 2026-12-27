@@ -196,3 +196,39 @@ def zx_cert(a, b, steps, **kw) -> dict:
 
 def load12(name: str) -> dict:
     return json.loads((EXAMPLES12 / name).read_text())
+
+
+# -- version 1.3 -----------------------------------------------------------------
+
+EXAMPLES13 = EXAMPLES / "v1.3"
+
+
+def has_pp(cert: dict) -> bool:
+    evidence = cert.get("evidence")
+    return (isinstance(evidence, dict) and evidence.get("type") == "zx-rewrite" and isinstance(evidence.get("steps"), list)
+            and any(isinstance(s, list) and s and s[0] == "pp" for s in evidence["steps"]))  # fmt: skip
+
+
+def v13(cert: dict, requires=None, version="1.3") -> dict:
+    """Turn a certificate into a 1.3 file: version, `requires` (derived, with zx-rewrite for that evidence
+    and zx-pp for a step named pp, unless given), ring order, hashes."""
+    cert["qucert_version"] = version
+    cert["ring_order"] = derived_ring_order(cert)
+    if requires is None:
+        requires = features(cert)
+        if isinstance(cert.get("evidence"), dict) and cert["evidence"].get("type") == "zx-rewrite":
+            requires.append("zx-rewrite")
+        if has_pp(cert):
+            requires.append("zx-pp")
+        requires = sorted(requires)
+    cert["requires"] = requires
+    return seal(cert)
+
+
+def zx13_cert(a, b, steps, **kw) -> dict:
+    """An equivalence pass up to a global phase with evidence zx-rewrite, as a 1.3 file."""
+    return v13(equiv(a, b, "pass", {"type": "zx-rewrite", "steps": steps}, **kw))
+
+
+def load13(name: str) -> dict:
+    return json.loads((EXAMPLES13 / name).read_text())

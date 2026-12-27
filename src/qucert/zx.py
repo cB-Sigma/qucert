@@ -1,10 +1,14 @@
-"""Evidence `zx-rewrite` (spec part III, sections 29 to 34): a derivation in the ZX calculus.
+"""Evidence `zx-rewrite` (spec part III, sections 29 to 34, and part IV, sections 39 to 42): a
+derivation in the ZX calculus.
 
 The checker builds the diagram of "circuit `a`, then the inverse of circuit `b`" itself (section 31),
 replays the steps of the certificate one by one, testing each rule's condition before applying its
 effect (section 32), and accepts when what is left is `n` bare wires (30.4).  Phases are pairs
 (r, d) of rationals standing for r + pi*d (30.2); every test is a test on the pair, so nothing is
-approximate.  No factor is computed: the evidence proves equality up to a global phase only.
+approximate.  No factor is computed: the evidence proves equality up to a global phase only.  A file
+of minor version 3 or higher has an eighth rule, `pp` (section 40), which gives the leaves of phase
+gadgets new phases when the phase polynomial stays the same function of the bits of the spiders; its
+condition is decided on integers alone.
 
 A diagram is kept as a dict of neighbour dicts (vertex -> {neighbour: edge type}) and a dict of the
 phases of the spiders; a vertex number is a spider exactly when it has a phase.
@@ -13,6 +17,7 @@ phases of the spiders; a vertex number is a spider exactly when it has a phase.
 from __future__ import annotations
 
 from fractions import Fraction
+from itertools import combinations
 
 from .claims import Context
 from .claims11 import EquivalenceClaim
@@ -37,6 +42,9 @@ RULES = {  # 33: rule -> the forms of its arguments
     "neg": ("v",),
     "copy": ("v",),
 }
+RULES_13 = {**RULES, "pp": ("entries",)}  # 41: the eighth rule, in a file of minor version 3 or higher
+PP_MAX_K = 29  # 40.1: 0 <= k <= 29
+MAX_PP_TERMS = 2**22  # 42: the terms T of one pp step
 
 
 # -- 30.2 phases and angle values ----------------------------------------------------------
@@ -442,7 +450,8 @@ def _room(d: Diagram, after: int, max_edges: int) -> None:
         raise Unsupported("resource_limit", f"the step would leave the diagram with more than {max_edges} edges")
 
 
-def apply_step(d: Diagram, step: tuple, charge, max_spiders: int = MAX_SPIDERS, max_edges: int = MAX_EDGES) -> None:
+def apply_step(d: Diagram, step: tuple, charge, max_spiders: int = MAX_SPIDERS, max_edges: int = MAX_EDGES,
+               max_terms: int = MAX_PP_TERMS) -> None:
     """Test the condition of one step on `d`, charge its work, test the size of the diagram the step
     would produce (34), apply its effect (32, 33 point 6).  Raises StepFailure if the condition does
     not hold.  Only `lc`, `pivot` and `unfuse` can add to the number of edges, and only `unfuse` to
@@ -567,8 +576,123 @@ def apply_step(d: Diagram, step: tuple, charge, max_spiders: int = MAX_SPIDERS, 
                 phase[w] = phase_add(phase[w], pg)
         d.remove(g)
         d.remove(h)
-    else:  # parse_steps admits only the rules of RULES
+    elif name == "pp":  # 40
+        _pp(d, args[0], charge, max_terms)
+    else:  # parse_steps admits only the rules of RULES (RULES_13)
         raise ArithmeticError(f"no rule {name}")
+
+
+# -- 40 the rule pp ----------------------------------------------------------------------------
+
+
+def _pp_gadgets(d: Diagram, entries: tuple) -> list:
+    """Condition (A) of 40.2.  Returns the hubs, in the order of the entries.  The test takes time
+    proportional to the number of entries plus the degrees of their hubs: the leaves and hubs first,
+    then one pass over the neighbours of every hub (interior, and joined to no other hub)."""
+    adj, phase = d.adj, d.phase
+    hubs = []
+    for g, _, _ in entries:
+        h = _hub(d, g)
+        _need(phase[h] == ZERO, f"the phase of the hub {h} of {g} is not 0")
+        hubs.append(h)
+    seen = set()
+    for (g, _, _), h in zip(entries, hubs):
+        _need(h not in seen, f"two entries name leaves of the hub {h}")
+        seen.add(h)
+    for (g, _, _), h in zip(entries, hubs):
+        for w in adj[h]:
+            if w not in phase:
+                raise StepFailure(f"the hub {h} of {g} is not interior: {w} is a boundary vertex")
+            if w in seen:
+                raise StepFailure(f"the hubs {h} and {w} of two entries are joined by an edge")
+    return hubs
+
+
+def _exponent(delta: Fraction) -> int:
+    """e of 40.2: delta = a / 2^e in lowest terms, a odd.  Every d of a phase is dyadic (30.2)."""
+    den = delta.denominator
+    if den & (den - 1):
+        raise ArithmeticError("a phase that is not dyadic")
+    return den.bit_length() - 1
+
+
+def pp_terms(sizes, limit: int) -> int:
+    """T of 40.4 from the pairs (w_i, e_i) of the entries with delta_i != 0, in closed form with exact
+    binomials and without forming a set: sum_i sum_{s = 1 .. min(w_i, e_i + 1)} binomial(w_i, s).  The
+    sum stops as soon as it exceeds `limit` (it then returns that partial sum, which is above it): at
+    most 30 multiplications and divisions per entry."""
+    total = 0
+    for w, e in sizes:
+        binom = 1
+        for s in range(1, min(w, e + 1) + 1):
+            binom = binom * (w - s + 1) // s  # binomial(w, s), exactly
+            total += binom
+            if total > limit:
+                return total
+    return total
+
+
+def _pp(d: Diagram, entries: tuple, charge, max_terms: int) -> None:
+    """A step ["pp", entries] in the order of 40.4: (A); the differences, e_i and T, and the limit on T;
+    the work; (B); the effect."""
+    adj, phase = d.adj, d.phase
+    # 1. Condition (A).
+    hubs = _pp_gadgets(d, entries)
+    # 2. delta_i, e_i and T, before any set is formed.
+    active = []  # (entry index, delta, e, w)
+    for i, (g, m, k) in enumerate(entries):
+        delta = (phase[g][1] - Fraction(m, 1 << k)) % 2
+        if delta:
+            w = len(adj[hubs[i]]) - 1
+            active.append((i, delta, _exponent(delta), w))
+    T = pp_terms(((w, e) for _, _, e, w in active), max_terms)
+    if T > max_terms:
+        raise Unsupported("resource_limit", f"the step has more than {max_terms} terms (40.4)")
+    # 3. The work, on the diagram before the step.
+    charge(1 + sum(len(adj[h]) for h in hubs) + T)
+    # 4. Condition (B).
+    if active:
+        _pp_polynomial(d, entries, hubs, active)
+    # 5. The effect: the radian part stays, the part in pi is the new one.
+    for g, m, k in entries:
+        phase[g] = (phase[g][0], Fraction(m, 1 << k))
+
+
+def _pp_polynomial(d: Diagram, entries: tuple, hubs: list, active: list) -> None:
+    """Condition (B) of 40.2: every c_M is an even integer.
+
+    With E the largest e_i, every term delta_i (-2)^(|M| - 1) is an integer multiple of 2^-E, and all
+    terms of one c_M have the same sign, so c_M is an even integer exactly when the sum of the
+    integers a_i 2^(E - e_i) 2^(|M| - 1) over its terms is divisible by 2^(E + 1).  The sets are taken
+    by their smallest spider: for each spider v, the sets whose smallest element is v are formed from
+    the entries whose P_i contains v, tested, and dropped, so at most the sums of one spider's sets are
+    held at a time.  Exactly the T pairs (entry, set) of 40.4 are formed."""
+    adj = d.adj
+    E = max(e for _, _, e, _ in active)
+    modulus = 1 << (E + 1)
+    by_spider: dict = {}  # spider v -> [(the spiders of P_i after v, size bound, scaled a_i)]
+    for i, delta, e, w in active:
+        if w == 0:
+            continue
+        g, h = entries[i][0], hubs[i]
+        P = sorted(v for v in adj[h] if v != g)
+        top = min(w, e + 1)  # the largest |M| formed for this entry
+        scaled = delta.numerator << (E - e)
+        for p, v in enumerate(P):
+            rest = P[p + 1 :] if top > 1 else ()  # a slice only when sets of two or more are formed
+            by_spider.setdefault(v, []).append((rest, top, scaled))
+    for v in sorted(by_spider):
+        sums: dict = {}
+        for rest, top, scaled in by_spider.pop(v):
+            sums[()] = sums.get((), 0) + scaled
+            for size in range(1, min(top - 1, len(rest)) + 1):
+                term = scaled << size
+                for others in combinations(rest, size):
+                    sums[others] = sums.get(others, 0) + term
+        for others, total in sums.items():
+            if total % modulus:
+                c = Fraction(total, 1 << E)
+                raise StepFailure(f"the coefficient c_M of the set M = {[v, *others]} is {c}, not an even integer")
 
 
 # -- 33 the evidence ---------------------------------------------------------------------------
@@ -578,9 +702,31 @@ def _vertex(value, what: str) -> int:
     return small_int(value, 0, VERTEX_BOUND - 1, what)
 
 
-def parse_steps(raw, max_steps: int) -> list:
+def _entries(value, what: str) -> tuple:
+    """40.1 and 41: the argument of a pp step, a list of entries [g, m, k] in strictly ascending order
+    of g, each new phase pi m / 2^k in lowest terms and below 2 pi."""
+    if not isinstance(value, list):
+        raise malformed(f"{what}: the argument must be a list of entries [g, m, k]")
+    entries = []
+    for j, entry in enumerate(value):
+        where = f"{what} entry {j}"
+        if not isinstance(entry, list) or len(entry) != 3:
+            raise malformed(f"{where} must be a list of three integers [g, m, k]")
+        g = _vertex(entry[0], f"{where} g")
+        k = small_int(entry[2], 0, PP_MAX_K, f"{where} k")
+        m = small_int(entry[1], 0, (2 << k) - 1, f"{where} m")
+        if k > 0 and m % 2 == 0:
+            raise malformed(f"{where}: the phase pi * {m} / 2^{k} is not in lowest terms")
+        entries.append((g, m, k))
+    if any(x[0] >= y[0] for x, y in zip(entries, entries[1:])):
+        raise malformed(f"{what}: the entries must be in strictly ascending order of the leaf")
+    return tuple(entries)
+
+
+def parse_steps(raw, max_steps: int, rules: dict = RULES) -> list:
     """33, point 2: the form of the derivation, decided for all steps before any is applied.  Each
-    condition of the list is decided for every step before the next condition is looked at."""
+    condition of the list is decided for every step before the next condition is looked at.  `rules` is
+    RULES for a file of minor version 2 and RULES_13 for minor version 3 or higher (41)."""
     if not isinstance(raw, list):
         raise malformed("evidence.steps must be a list")
     if len(raw) > max_steps:
@@ -589,12 +735,12 @@ def parse_steps(raw, max_steps: int) -> list:
         if not isinstance(step, list) or not step or not isinstance(step[0], str):
             raise malformed(f"evidence.steps[{i}] must be a non-empty list whose first element is a string")
     for i, step in enumerate(raw):
-        if step[0] not in RULES:
+        if step[0] not in rules:
             raise Unsupported("rewrite_rule", f"evidence.steps[{i}]: unknown rule {step[0][:40]!r}")
     steps = []
     for i, step in enumerate(raw):
         what = f"evidence.steps[{i}] ({step[0]})"
-        forms = RULES[step[0]]
+        forms = rules[step[0]]
         if len(step) != 1 + len(forms):
             raise malformed(f"{what} takes {len(forms)} argument(s)")
         args = []
@@ -603,6 +749,8 @@ def parse_steps(raw, max_steps: int) -> list:
                 args.append(_vertex(value, f"{what} vertex"))
             elif form == "bit":
                 args.append(small_int(value, 0, 1, f"{what} f"))
+            elif form == "entries":
+                args.append(_entries(value, what))
             else:
                 if not isinstance(value, list):
                     raise malformed(f"{what}: the second argument must be a list of vertex numbers")
@@ -619,15 +767,16 @@ def check_evidence_members(evidence) -> None:
     check_members(evidence, "evidence", ("type",), ("steps",))
 
 
-def verify_equivalence(ec: EquivalenceClaim, evidence, ctx: Context, report: dict) -> bool:
-    """Section 33, points 1 to 7 (the members of `evidence` are already checked)."""
+def verify_equivalence(ec: EquivalenceClaim, evidence, ctx: Context, report: dict, v13: bool = False) -> bool:
+    """Section 33, points 1 to 7 (the members of `evidence` are already checked); with `v13` (a file of
+    minor version 3 or higher) with the changes of section 41: the rule `pp`."""
     # 1. The claim.
     if not ec.is_pass or ec.measured or ec.with_phase:
         raise malformed("zx-rewrite proves only an equivalence pass, compare 'unitary', up to a global phase")
     # 2. The form of the derivation.
     if "steps" not in evidence:
         raise malformed("evidence: missing member 'steps'")
-    steps = parse_steps(evidence["steps"], ctx.limits.max_zx_steps)
+    steps = parse_steps(evidence["steps"], ctx.limits.max_zx_steps, RULES_13 if v13 else RULES)
     report["steps"] = len(steps)
     # 3. The tolerance.
     if ec.tau < 0:
@@ -650,7 +799,7 @@ def verify_equivalence(ec: EquivalenceClaim, evidence, ctx: Context, report: dic
     # 6. The replay.
     for i, step in enumerate(steps):
         try:
-            apply_step(diagram, step, ctx.charge, max_spiders, max_edges)
+            apply_step(diagram, step, ctx.charge, max_spiders, max_edges, ctx.limits.max_zx_pp_terms)
         except StepFailure as failure:
             report["failed_step"] = i
             raise Invalid("rewrite_step", f"step {i} {list(step)!r}: {failure}") from None

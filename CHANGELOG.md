@@ -1,6 +1,28 @@
 # Changelog
 
-## 0.2.0 (unreleased)
+## 0.3.0 (unreleased)
+
+- Check qucert format 1.3 (part IV of the specification, sections 39 to 42):
+  the rule `pp` of evidence `zx-rewrite`, *phase-polynomial rewriting*. One
+  step gives the leaves of any number of phase gadgets new phases when the
+  phase polynomial stays the same function of the bits of their spiders
+  modulo `2 pi`; condition (B), that every coefficient `c_M` is an even
+  integer, is decided on integers. Spider nests (`c3x` against itself, the
+  Grover diffusion with another target) now have certificates.
+- The feature `zx-pp` in `requires` of a file with minor version 3 or
+  higher, detected from the JSON shape of the steps as section 39.1 says. In
+  files with minor version 1 or 2 it is an unknown feature (`unsupported`,
+  `feature`), and in a file with minor version 2 a step `pp` is an unknown
+  rule (`unsupported`, `rewrite_rule`), as before.
+- New limit (section 42): `Limits.max_zx_pp_terms` (2^22), the terms `T` of
+  one `pp` step, computed in closed form before any set is formed and tested
+  before the step is charged; the work of a `pp` step is
+  `1 + sum_i deg(h_i) + T` under the same `work_budget`.
+- README: the readings of part IV ("Reading of the specification", 1.3),
+  the limits and timings of `pp`.
+- Behaviour on 1.0, 1.1 and 1.2 files is unchanged.
+
+## 0.2.0 (2026-12-27)
 
 - Check qucert format 1.2 (part III of the specification, sections 29 to 34):
   evidence `zx-rewrite`, an equivalence up to a global phase proven by a
