@@ -145,9 +145,17 @@ An internal error is reported as `unsupported` with reason `internal_error`.
 
 ## Reading of the specification
 
-Where the specification leaves a choice, qucert takes the stricter one.
+qucert was written from the specification alone, and wherever the text left
+a choice it took the stricter one and wrote the choice down here. Those notes
+were reported back, and the specification now settles them: section 28 of
+[docs/certificates.md](https://github.com/cB-Sigma/qassert/blob/main/docs/certificates.md)
+("Clarifications within 1.1") lists each point with the section that decides
+it. They are clarifications of version 1.1, not a new version. The list below
+says, for every earlier note, where it is settled and whether qucert had to
+change.
 
-Version 1.0 (part I):
+Version 1.0 (part I), recorded in section 28 as the readings conformant
+checkers share; qucert is unchanged:
 
 - Nesting depth counts containers; the certificate object itself is depth 1.
 - An Integer string is at most 5000 characters including a minus sign.
@@ -161,89 +169,71 @@ Version 1.0 (part I):
 - A source file passed for a circuit that has no `source` member is
   `source_mismatch`.
 
-Version 1.1 (part II), the file:
+Version 1.1, the file:
 
-- **A 1.0 file is checked by part I alone.** Part II says both "a 1.1 checker
-  returns for [a 1.0 file] what a 1.0 checker returns" and (16.2) that a 1.1
-  evidence type in a 1.0 file is `malformed`. A 1.0 checker answers
-  `unsupported` (`evidence_type`) there, and so does qucert; likewise
-  `requires` in a 1.0 file is `unsupported` (`unknown_member`), an angle
-  object and a width above 64 are `malformed`. Neither reading gives `valid`.
-- A file with minor version 1 or later is a 1.1 file: `requires` is required
-  (`malformed` without it), also when the list is empty. A minor version
-  above 1 is processed by the rules of 1.1.
-- Order of the first checks (16.1): `qucert_version`; then an unknown
-  top-level member (`unknown_member`); then an unknown string in `requires`
-  (`feature`), even if the list is otherwise malformed; only then missing
-  members and the form of `requires`.
-- `evidence.precision` above 384 is `unsupported` (`resource_limit`, section
-  23), below 64 `malformed` (section 18).
-- More than 8 symbols is `unsupported` (`resource_limit`, section 23); no
-  symbol at all is `malformed`.
-- An unknown member of an angle object, of `evidence` or of a witness is
-  `unsupported` (`unknown_member`), as for every other object (section 2).
-- `{"rad": r, "f": f}` with `f` a negative zero and `r = 0` is accepted: the
-  value of `f` equals `r`. The symbols of `symbolic` evidence are Rationals
-  with any denominator (the power-of-two rule of 16.3 is stated for `rad`).
-- A `source` with a `text` in a format other than `qasm2-flat` is
-  `malformed`; `"format": "qasm2-flat"` without a text is just a name.
+| point | settled in | as | qucert |
+|---|---|---|---|
+| a 1.1 evidence type, or `requires`, in a 1.0 file | 16.1, 16.2 | the file is checked by part I alone: `unsupported` (`evidence_type`, `unknown_member`); an angle object and a width above 64 are `malformed` | unchanged |
+| minor version 1 or higher | 16.1 | `requires` is required, also when empty; a minor above 1 is processed by the rules of 1.1 | unchanged |
+| order of the first checks | 16.1 | `qucert_version`; unknown top-level member; unknown string in `requires`, even in an otherwise malformed list; then the rest | unchanged |
+| unknown member of an angle object, of `evidence`, of a witness, of a `source` | 16.1, 16.3 | `unsupported` (`unknown_member`) | unchanged |
+| `{"rad": 0, "f": negative zero}` | 16.3 | accepted: the values are equal | unchanged |
+| symbols of `symbolic` evidence | 19 | any Rational; none is `malformed`, more than 8 `unsupported` (`resource_limit`) | unchanged |
+| `evidence.precision` out of range | 18 | below 64 `malformed`, above 384 `unsupported` (`resource_limit`) | unchanged |
+| `source` with a `text` in another format | 22 | `malformed`; `"format": "qasm2-flat"` without a text is just a name | unchanged |
 
 Claims and evidence:
 
-- `interval`, state claims: "if `k < n` then `n = num_qubits`" (18.4) is
-  applied to `probabilities` targets as well as to circuit targets.
+| point | settled in | as | qucert |
+|---|---|---|---|
+| `interval`, state claims with `k < n` | 18.4 | no ancillas, for `probabilities` targets as for circuit targets | unchanged |
+| `interval`, equivalence pass, modulus of `phase` | 18.5 | used as given (even 0); `kappa` accounts for it | unchanged |
+| `gphase` in `stabilizer-tableau` evidence | 16.2, 20.2, 20.4 | without controls it is no primitive, with **any** angle (`k >= 2` and `{"rad": ...}` included); with controls it is outside the gate set | **changed**: qucert used to answer `gate_set` for an uncontrolled `gphase` whose angle is not a multiple of `pi/2` |
+| `stabilizer-tableau`, state claims: work | 23 | `W` is a function of the certificate; skipped `SELECT`s count | unchanged |
+| `phase-polynomial`: when `monomials` counts | 21.3, 23 | pass claims with `compare: "unitary"` and equal linear parts, whatever `tau` and the `r_p` (the residue is defined from the `d_p` alone); not `measured` claims | **changed**: qucert used to charge them for `measured` claims too |
+| `TRIG` for `|r| >= 2^64` | 21.4 | cannot arise within the limits; an internal error (`unsupported`), not a verdict | unchanged |
+| `Pq` and `2^k L(bits(D))` | 23 | charged as the entries of a `probabilities` target are read; `L(b) = floor(b / 64) + 1` | unchanged |
+
+The source text (section 22). The profile is defined on characters and
+tokens:
+
+| point | settled in | as | qucert |
+|---|---|---|---|
+| greedy tokens | 22.1 | decided before the grammar: `OPENQASM2.0` is the word `OPENQASM2` and the number `.0`, not the header; `rx(pi)q[0]` and `include"qelib1.inc"` are fine | unchanged |
+| a number longer than 64 characters | 22.1 | not a token: outside the profile | unchanged |
+| register names | 22.1 | a word that starts with a lower-case letter and is not reserved. Reserved: the OpenQASM 2.0 keywords and functions (`qreg`, `gate`, `pi`, `sin`, ...), every statement name of 22.3 (`h`, `cx`, `cu`, ...) and the other gate names of `qelib1.inc` | **changed**: qucert used to reserve nothing (`qreg pi[1];` was accepted) |
+| `barrier` operands | 22.1 | one or more qubit operands; they may repeat, name measured qubits, and be whole registers of different sizes | unchanged |
+| a gate without parameters | 22.1 | takes no parentheses (`h() q[0]` and `h(1) q[0]` are outside) | unchanged |
+| nesting of parentheses | 22.2 | counts the parentheses of the expression grammar, not the pair around the parameter list: 32 pairs inside are accepted, 33 are not | unchanged |
+| repeated measurement | 22.1 | allowed; classical bits are not tracked | unchanged |
+| a double of magnitude `2^32` or more that is not read as `[m, k, f]` | 22.2 | `source_profile` | unchanged |
+| `cu` with the angle 0 | 22.3 | always produces its `gphase` (`[0, 0, f]`); every statement produces exactly the gates of its row | unchanged |
+| bounded work | 22.1 | as soon as the program has more gates than the circuit: `source_mismatch` | unchanged |
+
+What remains qucert's own, where the specification asks for no particular
+behaviour:
+
 - `interval`: the fixed-point target of a state claim being exactly zero, or
   both the pass and the fail test coming out proven, cannot happen within the
   bound `eps <= 1/4`; qucert treats either as an internal error
   (`unsupported`), never as a verdict.
-- `interval`, equivalence pass: with `kappa <= 1` a supplied phase of any
-  modulus (even 0) is used as the specification says; the test is still sound.
-- `stabilizer-tableau`: an angle with `k >= 2` or in radians puts its gate
-  outside the gate set also for an uncontrolled `gphase`, although the table
-  of 20.2 needs no `j` for it (16.2: angles with `k <= 1` only).
-- `stabilizer-tableau`, state claims: the whole work `W` of section 23 is
-  charged before the tableau is built, also when a `SELECT` returns 0 and the
-  remaining ones are skipped.
-- `phase-polynomial`: `monomials` of section 23 is charged for every pass
-  claim with equal linear parts, also a `measured` one (whose test does not
-  need 21.3) and also when some `r_p` is not 0; the residue is defined from
-  the `d_p` alone.
-- `TRIG` is proven for `|r| < 2^64` (18.2), and the sums of 21.4 stay below
-  `2^60` within the limits; qucert reports an internal error (`unsupported`)
-  for a larger `|r|` instead of using the method outside its proof.
-- `Pq` and `2^k L(bits(D))` of section 23 are charged as the entries of a
-  `probabilities` target are read, before the long-integer work they stand
-  for; the `L` there is `floor(bits(D) / 64) + 1`.
-
-The source text (section 22). The profile is defined on characters and
-tokens, and qucert follows that text literally: what 22.1 allows is inside,
-everything else outside. Points worth knowing:
-
-- Tokens are greedy, so `OPENQASM2.0` is the word `OPENQASM2` and the number
-  `.0`, not the header; `rx(pi)q[0]` and `include"qelib1.inc"` are fine.
-- A number longer than 64 characters is not a token: outside the profile.
-- A register name is any word that starts with a lower-case letter, also
-  `pi`, `h` or `qreg` (the first word of a statement decides what the
-  statement is; an operand position holds a register). The specification
-  reserves no words, so qucert reserves none.
-- A `barrier` takes one or more qubit operands and nothing else is asked of
-  them: they may repeat, name measured qubits, and be whole registers of
-  different sizes. The rules "distinct qubits" and "same size" are stated
-  for the applications of a gate.
-- A gate without parameters takes no parentheses at all (`h() q[0]` and
-  `h(1) q[0]` are outside): the number of expressions is the one of 22.3.
-- "Parentheses are nested at most 32 deep" counts the parentheses of the
-  grammar of 22.2; the pair around the parameter list of a gate is not one
-  of them. `rx((((...1...)))) q[0]` with 32 pairs inside is accepted, with 33
-  it is outside the profile.
-- A qubit may be measured more than once; classical bits are not tracked.
-- A double of magnitude `2^32` or more ("outside the format", 16.3) makes the
-  text `source_profile`.
-- `cu` always produces its `gphase`, also for the angle `0` (`[0, 0, f]`).
-- Bounded work: as soon as the program has more gates than the circuit it is
-  compared with, the result is `source_mismatch`, without lowering the rest;
-  statements that produce no gate (`id`, `barrier`, `measure`) are handled
+- Statements that produce no gate (`id`, `barrier`, `measure`) are handled
   without a loop over their registers.
+
+### A soundness bug that the cross-check found
+
+Revisions of qucert before this fix could return `valid` for a false
+`phase-polynomial` pass claim. The residue test of 21.3 merges one stream of
+subsets per residue element; the streams were generator expressions inside a
+list comprehension, which read their coefficient `d` when consumed, so every
+stream carried the `d` of the *last* residue element. With residues of
+different denominators, fractional terms were hidden: `t q0; z q1; cx q0,q1;
+z q1; cx q0,q1` was accepted as the identity up to a global phase. A
+randomized cross-check of qassert's emitter against qucert found it. The
+streams are now built by a function, and `tests/test_phasepoly.py` checks the
+residue test against brute force (exhaustively for small cases, and on random
+circuits through the whole checker); the certificate that was wrongly
+accepted is `tests/data/regressions/phase-polynomial-false-pass.json`.
 
 ## Development
 

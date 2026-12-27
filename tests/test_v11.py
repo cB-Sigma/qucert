@@ -29,7 +29,7 @@ def status(cert, **kw):
 
 
 def test_example_set_is_complete():
-    assert len(VALID) == 11 + 12
+    assert len(VALID) == 11 + 14
     assert {p.name for p in (EXAMPLES11 / "invalid").glob("*.json")} == set(INVALID)
 
 
@@ -54,7 +54,7 @@ def test_examples_use_every_evidence_type_and_feature():
         cert = load11(name)
         seen.add(cert["evidence"]["type"])
         features.update(cert["requires"])
-    assert seen == {"interval", "symbolic", "stabilizer-tableau", "phase-polynomial", "recompute"}
+    assert seen == {"interval", "symbolic", "stabilizer-tableau", "phase-polynomial", "recompute", "phase"}
     assert features == {"rational-angles", "source-text", "wide"}
 
 

@@ -1,6 +1,7 @@
 """Section 20: Paulis, the Clifford-form table, SELECT, and the claims with stabilizer-tableau evidence."""
 
 import itertools
+import math
 import random
 from fractions import Fraction
 
@@ -10,7 +11,7 @@ import qucert
 from qucert import tableau
 from qucert.gates import Circuit, parse_circuit, simulate
 from qucert.ring import vadd, vnorm2
-from helpers import ATOL, circ, equiv11, g, g11, rad, rat, state11
+from helpers import ATOL, circ, equiv11, f64, g, g11, rad, rat, state11
 
 EV = {"type": "stabilizer-tableau"}
 PROBS = "probabilities"
@@ -74,7 +75,6 @@ CLIFFORD_GATES = (
     + [g("u", 0, a=[(a, 1 if a % 2 else 0), (b, 1 if b % 2 else 0), (c, 1 if c % 2 else 0)])
        for a in (0, 1, 2, 3) for b in (0, 1, 2, 3) for c in (0, 1, 2, 3)]
     + [g("u", 0, a=[(a // 2 if a % 2 == 0 else a, 0 if a % 2 == 0 else 1), (1, 1), (1, 0)]) for a in (-3, -2, 5)]
-    + [g("gphase", a=[(1, 1)]), g("gphase", a=[(1, 0)])]
     + [g(name, t, c=[(c, v)]) for name in ("x", "y", "z") for c, t in ((0, 1), (1, 0)) for v in (0, 1)]
 )  # fmt: skip
 
@@ -113,10 +113,11 @@ def test_table_of_section_20_2_against_the_matrices(gate):
 NOT_CLIFFORD_FORM = [
     g("t", 0), g("tdg", 0), g("p", 0, a=[(1, 2)]), g("rz", 0, a=[(1, 2)]), g("rx", 0, a=[(3, 2)]),
     g("u", 0, a=[(1, 1), (1, 2), (0, 0)]), g("r", 0, a=[(1, 1), (1, 3)]), g("rzz", 0, 1, a=[(1, 2)]),
-    g("gphase", a=[(1, 2)]), g("gphase", a=[(1, 1)], c=[(0, 1)]), g("h", 1, c=[(0, 1)]), g("s", 1, c=[(0, 1)]),
+    g("gphase", a=[(1, 1)], c=[(0, 1)]), g("gphase", a=[(1, 0)], c=[(0, 1)]), g("gphase", a=[(1, 2)], c=[(0, 0)]),
+    g11("gphase", a=[rad(0.5)], c=[(0, 1)]), g("gphase", a=[(0, 0)], c=[(0, 1)]), g("h", 1, c=[(0, 1)]), g("s", 1, c=[(0, 1)]),
     g("swap", 0, 1, c=[(2, 1)]), g("x", 2, c=[(0, 1), (1, 1)]), g("z", 2, c=[(0, 1), (1, 0)]),
     g("p", 1, a=[(1, 0)], c=[(0, 1)]), g("rz", 1, a=[(1, 0)], c=[(0, 1)]), g("sx", 1, c=[(0, 1)]),
-    g11("rz", 0, a=[rad(0.5)]), g11("gphase", a=[rad(0.5)]), g11("p", 0, a=[{"rad": [0, 1]}]),
+    g11("rz", 0, a=[rad(0.5)]), g11("p", 0, a=[{"rad": [0, 1]}]),
 ]  # fmt: skip
 
 
@@ -130,6 +131,38 @@ def test_gates_outside_clifford_form(gate):
     result = qucert.check(state11(circ(3), {"kind": "circuit", "circuit": "target", "logical_qubits": 3}, "pass", EV,
                                   qubits=[0, 1, 2], target_circuit=a))  # fmt: skip
     assert (result.status, result.reason) == ("invalid", "gate_set")
+
+
+GLOBAL_PHASES = [g("gphase", a=[(0, 0)]), g("gphase", a=[(1, 1)]), g("gphase", a=[(1, 0)]), g("gphase", a=[(1, 2)]),
+                 g("gphase", a=[(-3, 10)]), g("gphase", a=[(1, 3, f64(math.pi / 8))]), g11("gphase", a=[rad(1.1)]),
+                 g11("gphase", a=[rad(math.pi / 4)]), g11("gphase", a=[rad(Fraction(-7, 2**40), with_f=False)]),
+                 g11("gphase", a=[{"rad": [0, 1]}])]  # fmt: skip
+
+
+@pytest.mark.parametrize("gate", GLOBAL_PHASES, ids=lambda gate: str(gate)[:50])
+def test_an_uncontrolled_gphase_is_nothing_whatever_its_angle(gate):
+    """20.2: `gphase(g)` without controls -> nothing, for every angle: no claim that a tableau
+    proves depends on a global phase (up_to_global_phase is true or the claim is about probabilities)."""
+    circuit = parsed(2, g("h", 0), gate)
+    assert tableau.primitives(circuit.gates[1]) == [] and tableau.inverse(circuit.gates[1]) == []
+    bell = [g("h", 0), g("x", 1, c=[(0, 1)])]
+    a, b = circ(2, *bell), circ(2, gate, bell[0], gate, bell[1], gate)
+    scope = "interpreted" if any(isinstance(x, list) and len(x) == 3 for x in gate["a"]) else "float"
+    assert qucert.check(equiv11(a, b, "pass", EV, scope=scope)).ok
+    assert qucert.check(equiv11(b, a, "pass", EV, compare="measured", scope=scope)).ok
+    assert qucert.check(equiv11(a, b, "fail", EV)).reason == "not_proven"
+    assert qucert.check(equiv11(a, circ(2, gate), "fail", EV)).ok  # still different circuits
+    # a strict claim is not available with this evidence, with or without a gphase
+    assert qucert.check(equiv11(a, b, "pass", EV, phase=False)).reason == "malformed"
+    half = [rat("1/2"), rat("1/2")]
+    probabilities = {"kind": PROBS, "entries": [[0, half[0]], [3, half[1]]]}
+    assert qucert.check(state11(b, probabilities, "pass", EV, qubits=[0, 1], scope=scope)).ok
+    target = {"kind": "circuit", "circuit": "target", "logical_qubits": 2}
+    # in the main circuit, in the target circuit (whose inverse is run, 20.4), in both
+    for main, other in ((b, a), (a, b), (b, b)):
+        assert qucert.check(state11(main, target, "pass", EV, qubits=[0, 1], target_circuit=other, scope=scope)).ok
+        assert qucert.check(state11(main, target, "fail", EV, qubits=[0, 1], target_circuit=other)).reason == "not_proven"
+    assert qucert.check(state11(circ(2, gate), target, "fail", EV, qubits=[0, 1], target_circuit=b)).ok
 
 
 def random_clifford(rng, n, length):

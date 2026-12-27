@@ -52,6 +52,15 @@ GATES = {
     "cu": (4, 1, 1, "u"),
 }  # fmt: skip
 
+# 22.1: words that are not register names.  The keywords and functions of OpenQASM 2.0 that start
+# with a lower-case letter, every statement name of 22.3 and the other gate names of qelib1.inc.
+RESERVED = frozenset(GATES) | frozenset((
+    "include", "qreg", "creg", "gate", "opaque", "barrier", "measure", "reset", "if", "pi",
+    "sin", "cos", "tan", "exp", "ln", "sqrt",
+    "u0", "rxx", "rccx", "rc3x", "c3sqrtx",
+))  # fmt: skip
+
+
 def _profile(message: str) -> Invalid:
     return Invalid("source_profile", f"source text outside the profile qasm2-flat: {message}")
 
@@ -148,6 +157,8 @@ class _Program:
         name = tokens[1][1]
         if not name[0].islower():
             raise _profile(f"register name {name[:20]!r} does not start with a lower-case letter")
+        if name in RESERVED:
+            raise _profile(f"{name[:20]!r} is a reserved word, not a register name")
         if name in self.registers:  # qreg and creg share one name space
             raise _profile(f"register {name[:20]!r} declared twice")
         size = self._integer(tokens[3], "a register size")

@@ -1,5 +1,6 @@
 """Section 21: the canonical form, equal phases, the cosine tests and the claims."""
 
+import json
 import math
 import random
 from fractions import Fraction
@@ -10,8 +11,9 @@ import qucert
 from qucert import phasepoly
 from qucert.claims import Context
 from qucert.gates import parse_circuit
-from helpers import ATOL, circ, equiv, equiv11, g, g11, rad, rat
+from helpers import ATOL, EXAMPLES, circ, equiv, equiv11, g, g11, rad, rat
 
+REGRESSIONS = EXAMPLES.parent / "regressions"
 EV = {"type": "phase-polynomial"}
 F = Fraction
 
@@ -314,3 +316,211 @@ def test_many_monomials_are_refused_before_they_are_enumerated():
     a = circ(n, *chain, g("s", n - 1), *reversed(chain))
     result = qucert.check(equiv11(a, circ(n), "pass", EV))
     assert result.reason == "not_proven" and result.report["work"] >= 40 + 780
+
+
+# -- the residue test of 21.3 against brute force ---------------------------------------------
+#
+# _equal_phases once paired every subset stream with the d of the *last* residue element (a
+# generator expression inside a list comprehension reads its free variables when it is consumed).
+# With two different residues that hid the fractional terms and a false pass came out valid.
+
+
+def test_false_pass_up_to_a_phase_is_refused():
+    """b = t(0) z(1) cx(0,1) z(1) cx(0,1) = T Z on qubit 0 is not the identity up to a phase."""
+    a = circ(2)
+    b = circ(2, g("t", 0), g("z", 1), cx(0, 1), g("z", 1), cx(0, 1))
+    for atol in (rat(0), ATOL, rat("1/10")):
+        result = qucert.check(equiv11(a, b, "pass", EV, atol=atol))
+        assert (result.status, result.reason) == ("invalid", "not_proven"), atol
+        result = qucert.check(equiv11(a, b, "pass", EV, atol=atol, phase=False))
+        assert (result.status, result.reason) == ("invalid", "not_proven"), atol
+    assert qucert.check(equiv11(a, b, "pass", EV, compare="measured")).ok  # a diagonal: same outcomes
+    assert qucert.check(equiv11(a, b, "fail", W(0, 1))).ok  # D(1) - D(0) = 5 pi / 4
+    # the certificate the cross-check with qassert found, byte for byte
+    stored = json.loads((REGRESSIONS / "phase-polynomial-false-pass.json").read_text())
+    result = qucert.check(stored)
+    assert (result.status, result.reason) == ("invalid", "not_proven")
+    # the two residues in the other order (the last d was 1/4 then: this one was always refused)
+    b = circ(2, g("z", 1), cx(0, 1), g("z", 1), cx(0, 1), g("t", 0))
+    assert qucert.check(equiv11(a, b, "pass", EV)).reason == "not_proven"
+    # every pair of different diagonal gates on separate parities
+    names = {"z": F(1), "s": F(1, 2), "sdg": F(-1, 2), "t": F(1, 4), "tdg": F(-1, 4)}
+    for first, second in ((x, y) for x in names for y in names):
+        for gates in ([g(first, 0), g(second, 1)], [g(second, 1), g(first, 0)],
+                      [g(first, 0), cx(0, 1), g(second, 1), cx(0, 1)]):  # fmt: skip
+            assert not qucert.check(equiv11(circ(2), circ(2, *gates), "pass", EV)).ok, gates
+
+
+def brute_constant(delta: dict, n: int) -> bool:
+    """sum_p d_p (p . x mod 2) is an even integer for every x: Phi_b - Phi_a is constant mod 2 pi."""
+    for x in range(1, 1 << n):
+        total = sum((d for mask, (_, d) in delta.items() if (mask & x).bit_count() & 1), F(0))
+        if total % 2:
+            return False
+    return True
+
+
+def equal_phases(delta: dict) -> bool:
+    return phasepoly._equal_phases(delta, phasepoly._residue(delta))
+
+
+def test_equal_phases_by_brute_force():
+    rng = random.Random(2103)
+    seen = {True: 0, False: 0}
+    for trial in range(4000):
+        n = rng.randrange(1, 6)
+        masks = rng.sample(range(1, 1 << n), rng.randrange(0, min(8, (1 << n) - 1) + 1))
+        delta = {mask: (F(0), F(rng.randrange(-16, 17), 2 ** rng.randrange(0, 5))) for mask in masks}
+        delta = {mask: angle for mask, angle in delta.items() if angle[1]}
+        if rng.random() < 0.6:
+            # a difference that is constant: even integers, plus identities such as
+            # pi x_a + pi x_b + pi (x_a xor x_b) = 2 pi (x_a or x_b), and sometimes one defect
+            delta = {mask: (F(0), F(2 * rng.randrange(-3, 4))) for mask in masks}
+            for _ in range(rng.randrange(0, 4)):
+                if n >= 2:
+                    a, b = rng.sample(range(n), 2)
+                    sign = rng.choice([1, -1, 3])
+                    for mask in (1 << a, 1 << b, (1 << a) | (1 << b)):
+                        delta[mask] = (F(0), delta.get(mask, (F(0), F(0)))[1] + sign)
+                if n >= 3:  # pi/2 times the 7 parities of three bits with signs: 2 pi x_a x_b x_c
+                    bits = [1 << q for q in rng.sample(range(n), 3)]
+                    for subset in range(1, 8):
+                        mask = sum(bit for i, bit in enumerate(bits) if (subset >> i) & 1)
+                        d = F(1, 2) if subset.bit_count() & 1 else F(-1, 2)
+                        delta[mask] = (F(0), delta.get(mask, (F(0), F(0)))[1] + d)
+            if rng.random() < 0.3:
+                mask = rng.randrange(1, 1 << n)
+                delta[mask] = (F(0), delta.get(mask, (F(0), F(0)))[1] + F(rng.choice([1, 2, 3, 5]), rng.choice([1, 2, 4])))
+            delta = {mask: angle for mask, angle in delta.items() if angle[1]}
+        expected = brute_constant(delta, n)
+        assert equal_phases(delta) is expected, (trial, n, delta)
+        seen[expected] += 1
+        # any r_p != 0 refuses (pi is irrational)
+        if delta:
+            mask = rng.choice(sorted(delta))
+            assert not equal_phases({**delta, mask: (F(1, 3), delta[mask][1])})
+    assert seen[True] > 300 and seen[False] > 300, seen
+
+
+def test_equal_phases_exhaustive_small():
+    """Every assignment of d in {0, 1/4, .., 7/4} to the 3 parities of 2 bits, and of {0, 1/2, 1, 3/2}
+    to the 7 parities of 3 bits."""
+    quarter = [F(i, 4) for i in range(8)]
+    for d1 in quarter:
+        for d2 in quarter:
+            for d3 in quarter:
+                delta = {mask: (F(0), d) for mask, d in ((1, d1), (2, d2), (3, d3)) if d}
+                assert equal_phases(delta) is brute_constant(delta, 2), delta
+    halves = [F(i, 2) for i in range(4)]
+    for code in range(4**7):
+        delta = {}
+        for mask in range(1, 8):
+            d = halves[(code >> (2 * (mask - 1))) & 3]
+            if d:
+                delta[mask] = (F(0), d)
+        assert equal_phases(delta) is brute_constant(delta, 3), delta
+
+
+def basis_action(n: int, gates: list, x: int):
+    """Independent of phasepoly.Form: the image of |x> under gates of 21.1 as (y, phase / pi), exact.
+    Angles [m, k] only."""
+    phase = F(0)
+    alpha = {"z": F(1), "s": F(1, 2), "sdg": F(-1, 2), "t": F(1, 4), "tdg": F(-1, 4)}
+    for gate in gates:
+        name, q = gate["g"], gate["q"]
+        if not all((x >> c) & 1 == v for c, v in gate.get("c", [])):
+            continue
+        angle = F(gate["a"][0][0], 2 ** gate["a"][0][1]) if "a" in gate else None
+        if name == "x":
+            x ^= 1 << q[0]
+        elif name == "swap":
+            if (x >> q[0]) & 1 != (x >> q[1]) & 1:
+                x ^= (1 << q[0]) | (1 << q[1])
+        elif name == "gphase":
+            phase += angle
+        elif name in alpha or name == "p":
+            phase += (alpha[name] if name in alpha else angle) * ((x >> q[0]) & 1)
+        elif name == "rz":
+            phase += angle * ((x >> q[0]) & 1) - angle / 2
+        elif name == "rzz":
+            phase += angle * (((x >> q[0]) ^ (x >> q[1])) & 1) - angle / 2
+        else:
+            raise AssertionError(name)
+    return x, phase
+
+
+def brute_equivalent(n, ga, gb):
+    """(equal up to a global phase, equal with the phase), exactly."""
+    differences = set()
+    for x in range(1 << n):
+        (ya, pa), (yb, pb) = basis_action(n, ga, x), basis_action(n, gb, x)
+        if ya != yb:
+            return False, False
+        differences.add((pb - pa) % 2)
+    return len(differences) == 1, differences == {F(0)}
+
+
+def test_pass_claims_by_brute_force():
+    """Random CNOT+phase circuits against themselves with gates appended that often cancel: `valid`
+    for a pass exactly when the unitaries are equal (atol = 0: the tests are exact)."""
+    rng = random.Random(77)
+    counts = {(True, True): 0, (True, False): 0, (False, False): 0}
+
+    def extra(n):
+        out = []
+        for _ in range(rng.randrange(1, 4)):
+            kind = rng.random()
+            q = rng.sample(range(n), 2)
+            z, c = g(rng.choice(["z", "z", "z", "s", "t"]), q[1]), cx(q[0], q[1], rng.randrange(2))
+            if kind < 0.15:
+                out.append(g(rng.choice(["t", "tdg", "s", "sdg", "z"]), q[0]))
+            elif kind < 0.2:
+                out.append(g("p", q[0], a=[(rng.choice([1, 3, -1, 5]), rng.randrange(0, 4))]))
+            elif kind < 0.4:
+                out.append(g("gphase", a=[(rng.choice([1, 3, -1]), rng.randrange(0, 3))]))
+            elif kind < 0.6:
+                out.extend([g("z", q[0]), g("z", q[0])] if rng.random() < 0.5 else [g("s", q[0])] * 4)
+            elif kind < 0.7:  # rz(2 pi) = -1
+                out.append(g("rz", q[0], a=[(2, 0)]))
+            else:
+                out.extend([z, c, z, c] if rng.random() < 0.5 else [c, z, c, z])
+        return out
+
+    for trial in range(600):
+        n = rng.randrange(2, 6)
+        ga = random_circuit(rng, n, rng.randrange(0, 10))
+        gb = ga + extra(n)
+        a, b = circ(n, *ga), circ(n, *gb)
+        up_to_phase, strict = brute_equivalent(n, ga, gb)
+        got = qucert.check(equiv11(a, b, "pass", EV, atol=rat(0)))
+        assert got.ok == up_to_phase and (got.ok or got.reason == "not_proven"), (trial, ga, gb)
+        got = qucert.check(equiv11(a, b, "pass", EV, atol=rat(0), phase=False))
+        assert got.ok == strict and (got.ok or got.reason == "not_proven"), (trial, ga, gb)
+        counts[(up_to_phase, strict)] += 1
+    assert all(v > 20 for v in counts.values()), counts
+
+
+def test_streams_keep_their_own_d():
+    stream_a, stream_b = phasepoly._stream([0, 1], 1, F(1, 4)), phasepoly._stream([2], 1, F(1))
+    assert list(stream_a) == [((0,), F(1, 4)), ((1,), F(1, 4))] and list(stream_b) == [((2,), F(1))]
+
+
+def test_monomials_are_charged_for_unitary_pass_claims_only():
+    """Section 23: `monomials` counts for a pass claim that compares unitaries and has equal linear
+    parts (whatever tau and the r_p); a `measured` claim does not apply 21.3 and charges none."""
+    a = circ(2, g("z", 0), g("z", 1))
+    b = circ(2, cx(0, 1), g("z", 1), cx(0, 1))
+    base = 2 + 3 + 4  # terms(a) + terms(b) + 2n
+    assert qucert.check(equiv11(a, b, "pass", EV)).report["work"] == base + 4
+    measured = qucert.check(equiv11(a, b, "pass", EV, compare="measured"))
+    assert measured.ok and measured.report["work"] == base
+    assert qucert.check(equiv11(a, b, "fail", W(0, 1))).report["work"] == base
+    # some r_p != 0: the residue is defined from the d_p alone and still counted
+    b2 = circ(2, *b["gates"], g11("p", 0, a=[rad(F(1, 2))]))
+    assert qucert.check(equiv11(a, b2, "pass", EV)).report["work"] == base + 1 + 4
+    # a measured claim over a huge residue is decided, the unitary one is refused for work
+    n = 2000
+    chain = [cx(i, i + 1) for i in range(n - 1)]
+    wide = circ(n, *chain, g("t", n - 1), *reversed(chain))
+    assert qucert.check(equiv11(wide, circ(n), "pass", EV, compare="measured")).ok
+    assert qucert.check(equiv11(wide, circ(n), "pass", EV)).reason == "resource_limit"

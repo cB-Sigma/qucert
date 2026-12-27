@@ -245,13 +245,21 @@ INSIDE = [
     "qreg q[1]; creg c[1]; measure q -> c; measure q -> c; barrier q;", "qreg q1_A[1]; h q1_A [ 0 ] ;", "qreg q[1];h\tq\n[0]\r\n;",
     "qreg q[2]; creg c[2]; measure q[0] -> c[1]; h q[1];", "qreg q[1]; rx ( pi ) q[0];", "qreg q[1]; rx(pi)q[0];",
     "qreg q[2]; creg c[2]; h q; measure q->c;", "qreg q[1]; creg c[999999999];", "qreg q[1];h q[0];//x", "qreg q[1];//x\rh q[0];\n",
-    # names are words that start with a lower-case letter; the first word of a statement decides
-    "qreg pi[1]; rx(pi) pi[0];", "qreg h[1]; h h[0];", "qreg qreg[1]; h qreg;", "qreg measure[1]; creg c[1]; measure measure -> c;",
+    # names are words that start with a lower-case letter and are not reserved (22.1); these are not
+    "qreg pI[1]; rx(pi) pI[0];", "qreg hh[1]; h hh[0];", "qreg qreg1[1]; h qreg1;", "qreg cnot[1]; creg ccz[1]; measure cnot -> ccz;",
+    "qreg openqasm[1];", "qreg oPENQASM[1];", "qreg iF[1];", "qreg u4[1];", "qreg q[1]; creg cX[1];",
     "qreg q[2]; barrier q, q[0];", "qreg q[1]; barrier q[0], q[0];", "qreg a[1]; qreg b[2]; barrier a, b;",
     "qreg q[1]; creg c[1]; measure q->c; barrier q;", "qreg q[1]; rx(-pi/2)q[0];", "qreg q [ 1 ] ; h q [ 0 ] ;",
     "qreg q[1]; creg c[1]; measure q[0]->c[0];", "qreg q[1]; rx(1.5e0+.5-2.*pi) q[0];",
 ]  # fmt: skip
+RESERVED_WORDS = ("include qreg creg gate opaque barrier measure reset if pi sin cos tan exp ln sqrt "
+                  "id x y z h s sdg t tdg sx sxdg swap cx cy cz ch csx ccx c3x c4x cswap p u1 rz rx ry rzz u3 u u2 "
+                  "cp cu1 crz crx cry cu3 cu u0 rxx rccx rc3x c3sqrtx").split()  # fmt: skip
 OUTSIDE = [
+    # reserved words are not register names (22.1), neither for a qreg nor for a creg
+    "qreg pi[1]; rx(pi) pi[0];", "qreg h[1]; h h[0];", "qreg qreg[1]; h qreg;", "qreg measure[1]; creg c[1]; measure measure -> c;",
+    *[f"qreg {word}[1];" for word in RESERVED_WORDS], *[f"qreg q[1]; creg {word}[1];" for word in RESERVED_WORDS],
+    "qreg U[1];", "qreg CX[1];", "qreg OPENQASM[1];",
     "", ";", "qreg q[1];;", "qreg q[1]; h q[0]", "qreg q[1]\n", "h q[0];", "creg c[1];", "qreg q[0];", "qreg q[16385];",
     "qreg a[16384]; qreg b[1];", "qreg q[1]; qreg q[1];", "qreg q[1]; creg q[1];", "creg q[1]; qreg q[1];", "qreg Q[1];", "qreg _q[1];",
     "qreg 1q[1];", "qreg q[01];", "qreg q[1.0];", "qreg q[1e0];", "qreg q[-1];", "qreg q[];", "qreg q;", "qreg q[1][1];", "qreg q[1] r[1];",
@@ -289,6 +297,11 @@ def test_inside_the_profile(body):
 @pytest.mark.parametrize("body", OUTSIDE)
 def test_outside_the_profile(body):
     assert reason(body) == "source_profile"
+
+
+def test_reserved_words_are_the_documented_list():
+    assert qasm.RESERVED == set(RESERVED_WORDS) | {"U", "CX"}  # upper case: never a name anyway
+    assert set(qasm.GATES) <= qasm.RESERVED  # every statement name of 22.3 that could be a name
 
 
 def test_header():

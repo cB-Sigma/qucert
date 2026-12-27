@@ -1,0 +1,101 @@
+{
+ "qucert_version": "1.1",
+ "requires": [],
+ "generator": {
+  "name": "qassert",
+  "version": "0.2.0"
+ },
+ "angle_rule": {
+  "name": "ulp8-grid20",
+  "max_k": 10
+ },
+ "ring_order": 8,
+ "circuits": {
+  "a": {
+   "num_qubits": 2,
+   "gates": [],
+   "sha256": "61f5c19f1a2f6fe3bbdb03b08ea4e2e749e696e9bcba6b92d96990cd07c45d4d"
+  },
+  "b": {
+   "num_qubits": 2,
+   "gates": [
+    {
+     "g": "t",
+     "q": [
+      0
+     ]
+    },
+    {
+     "g": "z",
+     "q": [
+      1
+     ]
+    },
+    {
+     "g": "x",
+     "q": [
+      1
+     ],
+     "c": [
+      [
+       0,
+       1
+      ]
+     ]
+    },
+    {
+     "g": "z",
+     "q": [
+      1
+     ]
+    },
+    {
+     "g": "x",
+     "q": [
+      1
+     ],
+     "c": [
+      [
+       0,
+       1
+      ]
+     ]
+    }
+   ],
+   "sha256": "de26257988b1d3ff3ac15fc894cfc6210daa0f74c222370871decf2a1576eeb8"
+  }
+ },
+ "claim": {
+  "type": "equivalence",
+  "verdict": "pass",
+  "scope": "float",
+  "atol": [
+   0,
+   1
+  ],
+  "a": "a",
+  "b": "b",
+  "compare": "unitary",
+  "up_to_global_phase": true
+ },
+ "evidence": {
+  "type": "phase-polynomial"
+ },
+ "context": {
+  "tool": "equiv",
+  "arguments": {
+   "up_to_global_phase": true,
+   "compare": "unitary"
+  },
+  "atol": {
+   "float64": "3e45798ee2308c3a",
+   "repr": "1e-08"
+  },
+  "sources": {
+   "a": "the program text was written by qassert from the circuit it analysed (gate definitions expanded); it is not the bytes of a file the user wrote",
+   "b": "the program text was written by qassert from the circuit it analysed (gate definitions expanded); it is not the bytes of a file the user wrote"
+  },
+  "proof": "found by qassert after the check; the verdict it proves does not depend on the engine that reported it"
+ },
+ "sha256": "3328b2df54c32e39579db7ee47429aa34041e7e705493a3a5be713bb93b320b2"
+}

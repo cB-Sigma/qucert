@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from fractions import Fraction
 from heapq import merge
-from itertools import combinations, groupby
+from itertools import combinations, groupby, repeat
 from math import comb
 
 from .claims import Context
@@ -131,6 +131,16 @@ def _residue(delta: dict) -> list:
     return residue
 
 
+def _stream(support: list, size: int, d: Fraction):
+    """The pairs (M, d) for the subsets M of `support` of one size, in lexicographic order.
+
+    A function and not a generator expression inside the comprehension of _equal_phases: there
+    the body would look `d` up when the stream is consumed, after the comprehension has moved on,
+    and every stream would carry the d of the last residue element.
+    """
+    return zip(combinations(support, size), repeat(d))
+
+
 def _equal_phases(delta: dict, residue: list) -> bool:
     """21.3: Phi_b(x) - Phi_a(x) is constant modulo 2 pi."""
     if any(r != 0 for r, _ in delta.values()):  # 1. every r_p is 0
@@ -139,8 +149,7 @@ def _equal_phases(delta: dict, residue: list) -> bool:
     # even integer for every non-empty M.  For each size the subsets of every support come in
     # lexicographic order, so a merge brings equal M together without holding them all.
     for size in range(1, max((k + 1 for _, k, _ in residue), default=0) + 1):
-        streams = [((M, d) for M in combinations(support, size))
-                   for support, k, d in residue if size <= min(len(support), k + 1)]  # fmt: skip
+        streams = [_stream(support, size, d) for support, k, d in residue if size <= min(len(support), k + 1)]
         for _, group in groupby(merge(*streams, key=lambda item: item[0]), key=lambda item: item[0]):
             c_M = sum(d for _, d in group) * (-2) ** (size - 1)
             if c_M.denominator != 1 or c_M.numerator % 2:
@@ -205,14 +214,14 @@ def verify_equivalence(ec: EquivalenceClaim, evidence, ctx: Context, report: dic
     if ec.is_pass:
         if not linear:
             return False
-        # `monomials` of section 23 counts for every pass claim with equal linear parts, and is
-        # charged before the pairs are enumerated.
+        if ec.measured:  # 21.4: tau >= 0 and equal linear parts; 21.3 is not applied, no monomials
+            return tau >= 0
+        # `monomials` of section 23 counts for every pass claim that compares unitaries with equal
+        # linear parts (whatever tau and the r_p), and is charged before the pairs are enumerated.
         residue = _residue(delta)
         ctx.charge(_monomial_count(residue) * words)
         if tau < 0:
             return False
-        if ec.measured:
-            return True
         if not _equal_phases(delta, residue):
             return False
         if not ec.with_phase:

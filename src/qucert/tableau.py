@@ -33,7 +33,14 @@ def primitives(gate: Gate) -> list:
     they are applied.  Raises Invalid('gate_set') for every other gate."""
     name, q = gate.name, gate.targets
     controls = [(c, (gate.cval >> c) & 1) for c in range(gate.cmask.bit_length()) if (gate.cmask >> c) & 1]
-    js = [_j(gate, i) for i in range(len(gate.angles))]  # every angle has k <= 1 (16.2)
+    if name == "gphase":
+        # 20.2: without controls a global phase is no primitive at all, whatever its angle (also
+        # [m, k] with k >= 2 and {"rad": ...}): a tableau does not see it, and no claim that this
+        # evidence proves depends on it.  With controls it is a relative phase: outside the gate set.
+        if controls:
+            raise _outside(gate)
+        return []
+    js = [_j(gate, i) for i in range(len(gate.angles))]  # every other angle has k <= 1 (16.2)
 
     def h(t):
         return [("h", t)]
@@ -88,8 +95,6 @@ def primitives(gate: Gate) -> list:
         return s(q[0], -js[1]) + rx(q[0], js[0]) + s(q[0], js[1])
     if name == "u":
         return s(q[0], js[2]) + ry(q[0], js[0]) + s(q[0], js[1])
-    if name == "gphase":
-        return []
     raise _outside(gate)  # t, tdg
 
 
@@ -103,6 +108,8 @@ def inverse(gate: Gate) -> list:
         return Gate(name, targets, gate.cmask, gate.cval, tuple(angles), (None,) * len(angles))
 
     name = gate.name
+    if name == "gphase" and not gate.cmask:
+        return []  # 20.4: nothing, as the gate itself (20.2), whatever its angle
     if gate.rads:
         raise _outside(gate)
     neg = [(-m, k) for m, k in gate.angles]
@@ -116,7 +123,7 @@ def inverse(gate: Gate) -> list:
         return [make(name, gate.targets, (neg[0], gate.angles[1]))]
     if name == "u":  # u(-t, -l, -f)
         return [make(name, gate.targets, (neg[0], neg[2], neg[1]))]
-    return [make(name, gate.targets, neg)]  # p, rz, rx, ry, rzz, gphase
+    return [make(name, gate.targets, neg)]  # p, rz, rx, ry, rzz, a controlled gphase
 
 
 def _on_wires(gate: Gate, wires: list) -> Gate:
