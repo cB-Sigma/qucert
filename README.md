@@ -152,15 +152,28 @@ of any evidence type; the report's `work` is the amount charged. A source
 text adds no work beyond the gate list it has to equal (22.1).
 
 For evidence `zx-rewrite` (version 1.2) the limits and `W` are those of
-section 34: at most 2^22 steps, at most 2^22 vertices made by the translation,
-a phase product of at most 6 wires (beyond that the gate is outside the gate
-set, `invalid`), and `W = 2n + (work of the translation) + (work of the
-steps) <= 2^32`, charged primitive by primitive and step by step (each step
-after its condition has held, before its effect). `qucert.Limits` has
-`max_zx_steps` and `max_zx_spiders` besides `work_budget`. qucert replays
-about one to one and a half million units of work per second, so the default
-budget bounds a check at roughly an hour; the certificates qassert emits
-(`W` of a few thousand) take milliseconds.
+section 34: at most 2^22 steps; a diagram of at most 2^22 spiders at any time
+(those the translation makes and those of `unfuse` together) and at most 2^22
+edges; a phase product of at most 6 wires (beyond that the gate is outside
+the gate set, `invalid`); and `W = 2n + (work of the translation) + (work of
+the steps) <= 2^32`, charged primitive by primitive and step by step (each
+step after its condition has held, before its effect). `qucert.Limits` has
+`max_zx_steps`, `max_zx_spiders` and `max_zx_edges` besides `work_budget`.
+qucert replays about one to one and a half million units of work per second,
+so the default budget bounds a check at roughly an hour; the certificates
+qassert emits (`W` of a few thousand) take milliseconds.
+
+The two limits on the size of a diagram are what bounds memory. The work
+does not: local complementation on a spider with `k` neighbours makes up to
+`k (k - 1) / 2` edges for `k` gates, so a certificate of 1.4 MB could ask
+for 800 million edges within `W <= 2^32`. qucert computes the number of
+edges a step would leave before it applies the step (section 34 gives the
+formula for `lc`, `pivot` and `unfuse`; the other rules add none) and refuses
+it, with `unsupported` (`resource_limit`), without allocating anything
+(such a file of 137 kB took 0.6 GB before; it is refused in 0.6 s with 38 MB
+now). What a check can take within the limits is then linear in the size of
+the file: the largest diagram, 2.8 million spiders and 4.2 million edges,
+needs a file of 45 MB and about 2.7 GB.
 
 An internal error is reported as `unsupported` with reason `internal_error`.
 
@@ -243,29 +256,49 @@ behaviour:
 
 ### 1.2
 
-Part III (sections 29 to 37) was implemented from its text alone, without
+Part III (sections 29 to 38) was implemented from its text alone, without
 reading qassert's implementation; the examples of `docs/examples/v1.2` were
 used afterwards, as black-box test vectors (`tests/data/examples/v1.2`). Where
-the text leaves a choice, qucert takes the reading below. Each still rejects
-whatever the other reading rejects; where the two differ only in *which*
-rejection, the reason is given.
+the first text left a choice, qucert took the reading below. Each still
+rejects whatever the other reading rejects; where the two differ only in
+*which* rejection, the reason is given.
+
+**All ten are settled now.** A cross-check of qucert against qassert's
+reference checker on generated and hostile certificates followed, and
+section 38 of the specification ("Clarifications within 1.2") records what
+came of it. Points 1 to 8 and 10 are settled as qucert read them, and the
+text says so where the table names a section. Point 9 is settled the other
+way for its second half: the limit on spiders now counts the vertices of
+`unfuse` too (it is a limit on the spiders of a diagram at any time), and
+qucert follows. Section 38 also settles what was not a reading but an
+omission, and qucert implements each:
+
+| point | settled as (section) | qucert |
+|---|---|---|
+| memory within the work budget | new limits on the diagram: 2^22 spiders at any time, 2^22 edges, the edges tested on what a step would leave, before it is applied (34) | new in this revision: `Limits.max_zx_edges`, and `max_zx_spiders` covers `unfuse` |
+| the order of checks after the first three of 16.1 | top level, hashes, angle rule, circuits and then `requires`, angles read from floats, ring order, source texts, claim and evidence; required for minor version 2 or higher (29.1) | the order qucert has had since 0.1.0, for every version |
+| an unknown member of `evidence` and a wrong hash | `invalid` (`hash_mismatch`) (29.1) | unchanged |
+| a 1.1 file with evidence `zx-rewrite`, more than 64 wires and no `wide` | `invalid` (`malformed`); with `wide`, `unsupported` (`evidence_type`) (29.1) | unchanged (point 4 below is the case with `wide`) |
+| `requires` with `zx-rewrite` and evidence of another type, or the reverse | `invalid` (`malformed`) (29.1) | unchanged |
+| `gf` on two spiders of phase 0 that are each other's hub | allowed, `c = sqrt(2)` (32.5, 32.8) | unchanged; now tested |
+| the report | SHOULD: the work charged also when the result is not `valid`, the index of the step for `rewrite_step` and `resource_limit` (33) | unchanged |
 
 | # | point | sections | qucert's reading | why |
 |---|---|---|---|---|
 | 1 | an unknown member of `zx-rewrite` evidence together with a claim that point 1 of 33 rejects | 16.1, 33 | `unsupported` (`unknown_member`), decided before the claim | 16.1 answers what a later version may add as `unsupported`; a later minor version could add a member of this evidence that admits other claims |
 | 2 | "in this order" in point 2 of 33 | 33 | each condition is decided for *all* steps before the next condition: a step that is not a non-empty list with a string first is `malformed` wherever it is; then an unknown rule anywhere is `unsupported` (`rewrite_rule`), also when an earlier step has malformed arguments; then the arguments | the bullets are a list of conditions in order, and "all of this is decided for all steps before any step is applied"; the result then does not depend on where in the list the steps are |
 | 3 | when the gate set (31.3) is decided | 31.2, 31.3, 33, 34 | for the whole gate list `C` (point 4 of 33), before the translation starts and before anything is charged; after the tolerance (point 3) | 31.3 defines the gate set per gate, statically; deciding it as each `PHASE` is reached would make a file `unsupported` or `invalid` (`gate_set`) depending on the budget. Both reject |
-| 4 | a 1.1 file with evidence `zx-rewrite` and a wide circuit | 16.4, 29.1 | `unsupported` (`evidence_type`), as qucert 0.1.0 answered | 29.1: for a minor-1 file a 1.2 checker returns what 16.1 says, and "neither can be valid or invalid"; qucert decides an unknown evidence type before the width rule of 16.4, which concerns the 1.1 evidence types |
+| 4 | a 1.1 file with evidence `zx-rewrite` and a wide circuit (with `wide` in `requires`; without it the file is `malformed` by its circuits) | 16.4, 29.1 | `unsupported` (`evidence_type`), as qucert 0.1.0 answered | 29.1: for a minor-1 file a 1.2 checker returns what 16.1 says, and "neither can be valid or invalid"; qucert decides an unknown evidence type before the width rule of 16.4, which concerns the 1.1 evidence types |
 | 5 | a 1.2 file without evidence `zx-rewrite` (only 1.0 and 1.1 content) | 29.1, 16.1 | checked as usual, `valid` if it holds | 29.1's "SHOULD write the lowest version" is a rule for generators; a checker processes a minor version by the rules it knows (16.1). Rejecting would turn a SHOULD into a MUST |
 | 6 | `id` with exactly one boundary neighbour: which `s` is meant in `s XOR 1` | 32.1 | the type of the edge from `v` to the boundary neighbour (qucert computes `s XOR t` of both edges, which is the same, because the edge to the spider is Hadamard by (G2)) | "say `a`" renames the neighbours; the type of the edge to the spider is always 1, and only this reading is sound (the tensor tests confirm it) |
 | 7 | a `z` reached inside another row with exactly one control (`x` with one control, the last `z` of `iswap` without controls, `swap`'s `x` with one control in `K + {q0}`...) | 31.3 | `CZ(c, t)`, not `PHASE(pi; {c, t})` | the first row applies to every `z` "with exactly one control", and the written-out forms of 31.3 (`x` with one control, `iswap`) require it; the vertex numbers depend on it |
 | 8 | the work `2n` and the completion of the diagram | 31.1, 34 | `2n` is charged once, when the translation starts; the `n` closing edges are not charged separately | 34 charges primitives and steps only; the worked examples of section 36 (`W = 2 + 6` for `h t h rx(-pi/4)`) agree |
-| 9 | the limits "2^22 steps" and "2^22 spiders" | 33, 34 | inclusive: exactly 2^22 is allowed, one more is `unsupported` (`resource_limit`); the vertices `unfuse` makes do not count toward the second | as every other limit of sections 11, 23 and 34 ("at most"); 34 counts "every new vertex of section 31" |
+| 9 | the limits "2^22 steps" and "2^22 spiders" | 33, 34 | inclusive: exactly 2^22 is allowed, one more is `unsupported` (`resource_limit`). (The first text counted "every new vertex of section 31", and qucert did not count the vertices of `unfuse`; section 38 makes it a limit on the spiders of a diagram at any time, and they count now) | as every other limit of sections 11, 23 and 34 ("at most") |
 | 10 | report of the index of a failing step | 33 | `failed_step` (from 0) for `invalid` (`rewrite_step`) and for a budget that runs out during the replay; not for `not_proven` at the end | "the index of the step at which it stopped" |
 
-One statement of the specification is not right as written (informative
-text, no rule is affected): section 36 and the README of
-`docs/examples/v1.2` say that a 1.1 checker answers `unsupported`
+One statement of the first text was not right (informative text, no rule
+was affected), and is corrected: section 36 and the README of
+`docs/examples/v1.2` said that a 1.1 checker answers `unsupported`
 (`feature`) for every file of that directory. For
 `invalid/missing-feature.json`, whose `requires` is empty, it cannot: no
 unknown feature is listed, so a 1.1 checker gets to the evidence and answers
@@ -290,6 +323,12 @@ How 1.2 is tested (`tests/test_zx*.py`, standard library only):
   steps and `W`, a budget of exactly `W` and of `W - 1`; tampered
   derivations and circuits; the order of checks; booleans and strings for
   integers; version and feature mismatches; limits;
+- the size of a diagram: on random diagrams the count of edges qucert keeps
+  is the count the diagram has, a step that adds edges is refused exactly
+  when the diagram after it would be over the limit, and a refused step has
+  been charged and has changed nothing; the certificates that ask for a
+  quadratic number of edges (`lc` and `pivot` on a spider with thousands of
+  neighbours) are refused at the step, in milliseconds;
 - random end-to-end proofs: random circuits against rewritten versions of
   themselves, a small greedy rewriter of the tests' own
   (`tests/zxgreedy.py`) that finds derivations, which qucert must accept,

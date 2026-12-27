@@ -26,6 +26,8 @@ PI = (F0, F1)  # the phase pi
 HALF_PI, THREE_HALF_PI = (F0, Fraction(1, 2)), (F0, Fraction(3, 2))
 MAX_PHASE_WIRES = 6  # 31.2
 VERTEX_BOUND = 2**53  # 33: a vertex number is a small integer below 2^53
+MAX_SPIDERS = 2**22  # 34: spiders of a diagram at any time
+MAX_EDGES = 2**22  # 34: edges of a diagram
 RULES = {  # 33: rule -> the forms of its arguments
     "id": ("v",),
     "lc": ("v",),
@@ -68,13 +70,14 @@ def _pi(d) -> tuple:
 class Diagram:
     """A diagram on n wires: vertices 0 .. 2n-1 are the boundary, every other vertex is a Z spider."""
 
-    __slots__ = ("n", "adj", "phase", "next")
+    __slots__ = ("n", "adj", "phase", "next", "edges")
 
     def __init__(self, n: int):
         self.n = n
         self.adj: dict = {v: {} for v in range(2 * n)}
         self.phase: dict = {}
         self.next = 2 * n
+        self.edges = 0  # the number of edges of the diagram (34)
 
     def new(self, phase: tuple = ZERO) -> int:
         v = self.next
@@ -86,10 +89,12 @@ class Diagram:
     def add_edge(self, a: int, b: int, kind: int) -> None:
         self.adj[a][b] = kind
         self.adj[b][a] = kind
+        self.edges += 1
 
     def remove_edge(self, a: int, b: int) -> None:
         del self.adj[a][b]
         del self.adj[b][a]
+        self.edges -= 1
 
     def toggle(self, a: int, b: int) -> None:
         """TOGGLE(a, b) for two different spiders."""
@@ -100,8 +105,10 @@ class Diagram:
 
     def remove(self, v: int) -> None:
         """Remove a spider and all its edges."""
-        for w in self.adj.pop(v):
+        gone = self.adj.pop(v)
+        for w in gone:
             del self.adj[w][v]
+        self.edges -= len(gone)
         del self.phase[v]
 
     def fuse(self, a: int, b: int) -> None:
@@ -182,22 +189,28 @@ def inverse_ops(op: tuple) -> list:
 
 class Translation:
     """Section 31: the state (the diagram, end[q], had[q]) and the primitives.  Every primitive is
-    charged as section 34 says, before it is carried out; every new vertex counts toward the limit on
-    the spiders the translation makes."""
+    charged as section 34 says, before it is carried out; a new vertex is refused when the diagram
+    already has the largest number of spiders section 34 allows (the translation removes none, so
+    that is the number it has made), and the number of edges is tested after every primitive."""
 
-    def __init__(self, n: int, charge, max_spiders: int):
+    def __init__(self, n: int, charge, max_spiders: int = MAX_SPIDERS, max_edges: int = MAX_EDGES):
         self.d = Diagram(n)
         self.end = list(range(n))
         self.had = [0] * n
         self.charge = charge
         self.made = 0
         self.max_spiders = max_spiders
+        self.max_edges = max_edges
 
     def _new(self, phase: tuple = ZERO) -> int:
         self.made += 1
         if self.made > self.max_spiders:
-            raise Unsupported("resource_limit", f"the translation makes more than {self.max_spiders} spiders")
+            raise Unsupported("resource_limit", f"the diagram has more than {self.max_spiders} spiders")
         return self.d.new(phase)
+
+    def _size(self) -> None:
+        if self.d.edges > self.max_edges:
+            raise Unsupported("resource_limit", f"the diagram has more than {self.max_edges} edges")
 
     def spider(self, q: int) -> int:
         """SPIDER(q)."""
@@ -219,12 +232,14 @@ class Translation:
         self.charge(1)
         v = self.spider(q)
         self.d.phase[v] = phase_add(self.d.phase[v], phase_of(alpha))
+        self._size()
 
     def CZ(self, p: int, q: int) -> None:
         self.charge(1)
         u = self.spider(p)
         v = self.spider(q)
         self.d.toggle(u, v)
+        self._size()
 
     def SWAP(self, p: int, q: int) -> None:
         self.charge(1)
@@ -242,6 +257,7 @@ class Translation:
         self.d.add_edge(h, g, 1)
         for w in ws:
             self.d.add_edge(h, w, 1)
+        self._size()
 
     def CX(self, c: int, t: int) -> None:
         self.H(t)
@@ -359,13 +375,14 @@ class Translation:
         d, n = self.d, self.d.n
         for q in range(n):
             d.add_edge(self.end[q], n + q, self.had[q])
+        self._size()
         return d
 
 
-def translate(ops, n: int, charge, max_spiders: int) -> tuple[Diagram, int]:
+def translate(ops, n: int, charge, max_spiders: int = MAX_SPIDERS, max_edges: int = MAX_EDGES) -> tuple[Diagram, int]:
     """D(C) of section 31 for a list of gates (name, targets, controls, angle values) on n wires.
     Returns the diagram and the number of vertices the translation made."""
-    tr = Translation(n, charge, max_spiders)
+    tr = Translation(n, charge, max_spiders, max_edges)
     for op in ops:
         tr.gate(op)
     return tr.finish(), tr.made
@@ -406,9 +423,31 @@ def _zero_or_pi(p: tuple) -> bool:
     return p == ZERO or p == PI
 
 
-def apply_step(d: Diagram, step: tuple, charge) -> None:
-    """Test the condition of one step on `d`, charge its work, apply its effect (32, 33 point 6).
-    Raises StepFailure if the condition does not hold."""
+def _joined(adj: dict, X: list, Y) -> int:
+    """The number of pairs (x, y), x in X and y in the set Y, that are joined by an edge.  For each x
+    the shorter of its neighbours and Y is gone through: at most 2E lookups, and at most |X| |Y|."""
+    total = 0
+    for x in X:
+        nbrs = adj[x]
+        if len(nbrs) <= len(Y):
+            total += sum(1 for y in nbrs if y in Y)
+        else:
+            total += sum(1 for y in Y if y in nbrs)
+    return total
+
+
+def _room(d: Diagram, after: int, max_edges: int) -> None:
+    """34: a step that would leave the diagram with more than `max_edges` edges is not applied."""
+    if after > max_edges:
+        raise Unsupported("resource_limit", f"the step would leave the diagram with more than {max_edges} edges")
+
+
+def apply_step(d: Diagram, step: tuple, charge, max_spiders: int = MAX_SPIDERS, max_edges: int = MAX_EDGES) -> None:
+    """Test the condition of one step on `d`, charge its work, test the size of the diagram the step
+    would produce (34), apply its effect (32, 33 point 6).  Raises StepFailure if the condition does
+    not hold.  Only `lc`, `pivot` and `unfuse` can add to the number of edges, and only `unfuse` to
+    the number of spiders; the number of edges after an `lc` or a `pivot` is computed, without changing
+    anything, only when it could be above the limit."""
     name, args = step[0], step[1:]
     adj, phase = d.adj, d.phase
     if name == "id":  # 32.1
@@ -434,6 +473,9 @@ def apply_step(d: Diagram, step: tuple, charge) -> None:
         nbrs = sorted(adj[u])
         k = len(nbrs)
         charge(1 + k + k * (k - 1) // 2)
+        most = d.edges - k + k * (k - 1) // 2  # E' = E - k + k(k-1)/2 - 2m
+        if most > max_edges:
+            _room(d, most - _joined(adj, nbrs, set(nbrs)), max_edges)  # every joined pair is met twice
         for i in range(k):
             for j in range(i + 1, k):
                 d.toggle(nbrs[i], nbrs[j])
@@ -453,7 +495,12 @@ def apply_step(d: Diagram, step: tuple, charge) -> None:
         A = sorted(nu - nv - {v})
         B = sorted(nv - nu - {u})
         C = sorted(nu & nv)
-        charge(1 + len(nu) + len(nv) + len(A) * len(B) + len(A) * len(C) + len(B) * len(C))
+        pairs = len(A) * len(B) + len(A) * len(C) + len(B) * len(C)
+        charge(1 + len(nu) + len(nv) + pairs)
+        most = d.edges - len(nu) - len(nv) + 1 + pairs  # E' = E - deg(u) - deg(v) + 1 + pairs - 2m
+        if most > max_edges:
+            m = _joined(adj, A, set(B)) + _joined(adj, A, set(C)) + _joined(adj, B, set(C))
+            _room(d, most - 2 * m, max_edges)
         for X, Y in ((A, B), (A, C), (B, C)):
             for x in X:
                 for y in Y:
@@ -473,6 +520,10 @@ def apply_step(d: Diagram, step: tuple, charge) -> None:
         for s in moved:
             _need(s in adj[v], f"{s} is not a neighbour of {v}")
         charge(1 + len(moved))
+        if len(phase) + 2 > max_spiders:
+            raise Unsupported("resource_limit", f"the step would leave the diagram with more than {max_spiders} "
+                                                "spiders")  # fmt: skip
+        _room(d, d.edges + 2, max_edges)
         x = d.new(ZERO)
         w = d.new(ZERO)
         if f == 1:
@@ -593,12 +644,13 @@ def verify_equivalence(ec: EquivalenceClaim, evidence, ctx: Context, report: dic
                                       f"of more than {MAX_PHASE_WIRES} wires (31.3)")  # fmt: skip
     # 5. The diagram (34: W = 2n + the work of the translation + the work of the steps).
     ctx.charge(2 * n)
-    diagram, made = translate(ops, n, ctx.charge, ctx.limits.max_zx_spiders)
+    max_spiders, max_edges = ctx.limits.max_zx_spiders, ctx.limits.max_zx_edges
+    diagram, made = translate(ops, n, ctx.charge, max_spiders, max_edges)
     report["translation_vertices"] = made
     # 6. The replay.
     for i, step in enumerate(steps):
         try:
-            apply_step(diagram, step, ctx.charge)
+            apply_step(diagram, step, ctx.charge, max_spiders, max_edges)
         except StepFailure as failure:
             report["failed_step"] = i
             raise Invalid("rewrite_step", f"step {i} {list(step)!r}: {failure}") from None

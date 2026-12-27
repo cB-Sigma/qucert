@@ -306,3 +306,51 @@ def test_exact_phase_tests():
         d.add_edge(v, w, 1)
         for step in (("lc", v), ("copy", v), ("id", v), ("pivot", v, w), ("neg", w)):
             assert not run_one(d, step)[0], (p, step)
+
+
+# -- 34: the size of the diagram a step would leave ------------------------------------------------
+
+
+def count_edges(d) -> int:
+    return sum(len(nbrs) for nbrs in d.adj.values()) // 2
+
+
+@pytest.mark.parametrize("seed", range(30))
+def test_size_of_the_diagram_after_a_step(seed):
+    """The number of edges qucert keeps is the number the diagram has; a step that adds edges is refused
+    exactly when the diagram after it would have more than the limit, and `unfuse` when it would have more
+    spiders; a refused step has been charged and has changed nothing."""
+    rng = random.Random(3400 + seed)
+    refused = 0
+    for _ in range(6):
+        d = random_diagram(rng)
+        d.edges = count_edges(d)  # (the generator adds edges through add_edge: already equal)
+        for step in candidates(d, rng):
+            applied, after, work = run_one(d, step)
+            if not applied:
+                continue
+            assert after.edges == count_edges(after), step
+            grows = after.edges > d.edges
+            # (a diagram is within the limit before a step; so the smallest limit to try is its own size)
+            for limit, fits in ((max(after.edges, d.edges), True), (max(after.edges - 1, d.edges), not grows)):
+                trial, charged = copy.deepcopy(d), []
+                try:
+                    zx.apply_step(trial, step, charged.append, max_edges=limit)
+                    assert fits, (step, limit)
+                    assert trial.adj == after.adj and trial.phase == after.phase
+                except zx.Unsupported as stop:
+                    assert not fits and stop.code == "resource_limit", (step, limit)
+                    assert trial.adj == d.adj and trial.phase == d.phase and trial.next == d.next
+                    assert charged == [work]  # 34: the work is charged before the size is tested
+                    refused += 1
+            if step[0] == "unfuse":
+                trial = copy.deepcopy(d)
+                zx.apply_step(trial, step, lambda w: None, max_spiders=len(d.phase) + 2)
+                assert len(trial.phase) == len(d.phase) + 2
+                trial = copy.deepcopy(d)
+                with pytest.raises(zx.Unsupported):
+                    zx.apply_step(trial, step, lambda w: None, max_spiders=len(d.phase) + 1)
+                assert trial.adj == d.adj and trial.phase == d.phase and trial.next == d.next
+            else:
+                assert len(after.phase) <= len(d.phase)  # only `unfuse` makes vertices
+    assert refused > 0

@@ -58,7 +58,8 @@ class Limits:
     max_grid_points: int = 4096
     # Section 34 (evidence zx-rewrite of version 1.2).
     max_zx_steps: int = 2**22
-    max_zx_spiders: int = 2**22  # vertices the translation of section 31 makes
+    max_zx_spiders: int = 2**22  # spiders of a diagram at any time (the translation's and those of `unfuse`)
+    max_zx_edges: int = 2**22  # edges of a diagram: after a primitive of the translation, after a step
 
 
 @dataclass(frozen=True)

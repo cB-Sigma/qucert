@@ -15,12 +15,25 @@
   an unknown feature there (`unsupported`, `feature`).
 - New reason codes: `invalid` (`rewrite_step`) and `unsupported`
   (`rewrite_rule`).
-- New limits (section 34): `Limits.max_zx_steps` and `Limits.max_zx_spiders`
-  (both 2^22); the work `W` of section 34 under the same `work_budget`.
+- New limits (section 34): `Limits.max_zx_steps`, `Limits.max_zx_spiders`
+  and `Limits.max_zx_edges` (each 2^22); the work `W` of section 34 under the
+  same `work_budget`. The two limits on the size of a diagram bound the
+  memory of a check, which the work does not: an `lc` or a `pivot` on a
+  spider with `k` neighbours can make `k^2 / 2` edges for `k` gates. The
+  number of spiders is limited at any time (the vertices of `unfuse` count),
+  and the number of edges a step would leave is computed and tested before
+  the step is applied, so a step that is refused allocates nothing.
 - The report of a `zx-rewrite` check has `steps`, `translation_vertices`,
-  `final_spiders` and, for a step that does not apply, `failed_step`.
-- README: the readings of part III that qucert takes ("Reading of the
-  specification", 1.2).
+  `final_spiders` and, for a step that does not apply or at which a limit
+  is met, `failed_step`.
+- The clarifications within 1.2 (section 38 of the specification) are
+  implemented: the gate set is decided for the whole gate list before the
+  translation; the order of checks of section 29.1 (hashes before anything
+  looks into `evidence`; `requires` with the circuits); `gf` on two spiders
+  that are each other's hub. Of these only the size limits changed qucert's
+  behaviour during the development of 0.2.0.
+- README: the readings of part III that qucert took ("Reading of the
+  specification", 1.2) and how section 38 settled each.
 - Behaviour on 1.0 and 1.1 files is unchanged.
 
 ## 0.1.0 (2026-12-27)

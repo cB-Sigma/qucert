@@ -500,3 +500,108 @@ def test_false_claims_never_reach_the_identity():
         assert not d.is_identity()
         assert status(zx_cert(circ(n, *a), circ(n, *b), steps)) != "valid"
     assert tried >= 40
+
+
+# -- 34: the size of a diagram; 38: clarifications within 1.2 --------------------------------------
+
+
+def star(k):
+    """A spider of phase pi/2 (vertex 5) with k + 2 neighbours of which no two are joined: `lc` on it makes
+    (k + 2)(k + 1)/2 edges for k gates."""
+    return [g("z", 0), g("h", 0), g("s", 0)] + [g("rzz", 0, 1, a=[[1, 3]])] * k + [g("h", 0), g("z", 0)]
+
+
+def test_edge_limit():
+    assert Limits().max_zx_edges == 2**22 == zx.MAX_EDGES and zx.MAX_SPIDERS == 2**22
+    small = zx_cert(circ(2, *star(40)), circ(2), [["lc", 5]])
+    d = diagram_of(small["circuits"])
+    k = len(d.adj[5])
+    assert k == 42 and d.phase[5] == zx.HALF_PI
+    after = d.edges - k + k * (k - 1) // 2  # no two neighbours are joined: m = 0
+    assert status(small) == "invalid:not_proven"
+    assert status(small, limits=Limits(max_zx_edges=after)) == "invalid:not_proven"
+    result = qucert.check(small, limits=Limits(max_zx_edges=after - 1))
+    assert (result.status, result.reason, result.report["failed_step"]) == ("unsupported", "resource_limit", 0)
+    full = qucert.check(small).report["work"]
+    assert result.report["work"] == full  # the work of the step was charged before its size was tested
+    # the translation: the limit is tested after every primitive and after the completion
+    assert status(small, limits=Limits(max_zx_edges=d.edges)) == "unsupported:resource_limit"  # (the lc)
+    assert status(zx_cert(circ(2, *star(40)), circ(2), []), limits=Limits(max_zx_edges=d.edges)) == "invalid:not_proven"
+    result = qucert.check(small, limits=Limits(max_zx_edges=d.edges - 1))
+    assert (result.status, result.reason) == ("unsupported", "resource_limit") and "failed_step" not in result.report
+    # with the default limit: 2900 gates would make 4.2 million edges; refused without making them
+    big = zx_cert(circ(2, *star(2900)), circ(2), [["lc", 5]])
+    result = qucert.check(big)
+    assert (result.status, result.reason, result.report["failed_step"]) == ("unsupported", "resource_limit", 0)
+    # a pivot of the same shape
+    fan = ([g("z", 0), g("h", 0), g("z", 1), g("h", 1), g("z", 1, c=[[0, 1]])] + [g("rzz", 0, 2, a=[[1, 3]])] * 2050
+           + [g("rzz", 1, 2, a=[[1, 3]])] * 2050 + [g("h", 0), g("z", 0), g("h", 1), g("z", 1)])  # fmt: skip
+    result = qucert.check(zx_cert(circ(3, *fan), circ(3), [["pivot", 8, 9]]))
+    assert (result.status, result.reason, result.report["failed_step"]) == ("unsupported", "resource_limit", 0)
+
+
+def test_spider_limit_counts_the_vertices_of_unfuse():
+    cert = with_steps([["unfuse", 2, [], 0], ["id", 3], ["id", 2]])  # one spider, then three, then one
+    assert status(cert) == "valid"
+    assert status(cert, limits=Limits(max_zx_spiders=3)) == "valid"
+    result = qucert.check(cert, limits=Limits(max_zx_spiders=2))
+    assert (result.status, result.reason, result.report["failed_step"]) == ("unsupported", "resource_limit", 0)
+    assert status(cert, limits=Limits(max_zx_edges=4)) == "valid"  # two boundary edges and the two of unfuse
+    assert status(cert, limits=Limits(max_zx_edges=3)) == "unsupported:resource_limit"
+
+
+def test_gf_on_two_spiders_that_are_each_others_hub():
+    """32.5: `s` against `s` is one spider of phase 0; three unfuse and two pivot leave the pair 6-8 beside
+    the wire, two spiders of phase 0 joined to each other only.  `gf` removes both (c = sqrt(2))."""
+    a = circ(1, g("s", 0))
+    steps = [["unfuse", 2, [], 1], ["unfuse", 3, [], 0], ["unfuse", 5, [], 1], ["pivot", 5, 7], ["pivot", 4, 3]]
+    d = diagram_of(equiv(a, a, "pass", ZX)["circuits"])
+    for step in steps:
+        zx.apply_step(d, (step[0], *[tuple(x) if isinstance(x, list) else x for x in step[1:]]), lambda w: None)
+    assert sorted(d.phase) == [2, 6, 8] and set(d.adj[6]) == {8} and set(d.adj[8]) == {6}
+    assert d.phase[6] == d.phase[8] == zx.ZERO
+    assert status(zx_cert(a, a, steps + [["gf", 6, 8], ["id", 2]])) == "valid"
+    assert status(zx_cert(a, a, steps + [["gf", 8, 6], ["id", 2]])) == "valid"
+    assert status(zx_cert(a, a, steps + [["id", 2]])) == "invalid:not_proven"
+
+
+def test_order_of_checks_before_the_evidence():
+    """29.1 (a) to (h): a file that is wrong in two places gets the result of the first."""
+    t = circ(1, g("t", 0))
+    cert = zx_cert(t, t, [["id", 2]])
+    assert status(cert) == "valid"
+    # an unknown member of the evidence and a wrong hash: the hashes come before anything looks into it
+    c = copy.deepcopy(cert)
+    c["evidence"]["hint"] = 1
+    assert status(seal(copy.deepcopy(c))) == "unsupported:unknown_member"
+    c["sha256"] = "0" * 64
+    assert status(c) == "invalid:hash_mismatch"
+    # a 1.1 file with this evidence and a circuit of 100 wires: malformed without `wide`, by the circuits
+    wide = circ(100, g("t", 0))
+    assert status(v11(equiv(wide, wide, "pass", {"type": "zx-rewrite", "steps": [["id", 200]]}), requires=[])) == (
+        "invalid:malformed")
+    assert status(v11(equiv(wide, wide, "pass", {"type": "zx-rewrite", "steps": [["id", 200]]}))) == (
+        "unsupported:evidence_type")
+    assert status(zx_cert(wide, wide, [["id", 200]])) == "valid"
+    # `requires` with zx-rewrite and evidence of another type, and the reverse
+    c = copy.deepcopy(cert)
+    c["evidence"] = {"type": "phase-polynomial"}
+    assert status(seal(c)) == "invalid:malformed"
+    assert status(v12(equiv(t, t, "pass", {"type": "zx-rewrite", "steps": [["id", 2]]}), requires=[])) == (
+        "invalid:malformed")
+    # the ring order before the claim
+    c = copy.deepcopy(cert)
+    c["ring_order"], c["claim"]["verdict"] = 16, "fail"
+    assert status(seal(c)) == "invalid:ring_order"
+
+
+def test_gate_set_before_the_limits_of_the_translation():
+    x5 = g("x", 0, c=[[q, 1] for q in range(1, 6)])
+    x6 = g("x", 0, c=[[q, 1] for q in range(1, 7)])
+    cert = zx_cert(circ(7, *([x5] * 30 + [x6])), circ(7), [])
+    for limits in (Limits(), Limits(max_zx_spiders=10), Limits(max_zx_edges=10), Limits(work_budget=10)):
+        result = qucert.check(cert, limits=limits)
+        assert (result.status, result.reason, result.report["work"]) == ("invalid", "gate_set", 0)
+    cert = zx_cert(circ(7, *([x5] * 30)), circ(7), [])
+    for limits in (Limits(max_zx_spiders=10), Limits(max_zx_edges=10), Limits(work_budget=10)):
+        assert status(cert, limits=limits) == "unsupported:resource_limit"
