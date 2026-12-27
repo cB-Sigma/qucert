@@ -16,9 +16,9 @@ FILES = sorted(EXAMPLES.rglob("*.json"))
 ALLOWED = {
     "valid": {None},
     "invalid": {"malformed", "hash_mismatch", "source_mismatch", "angle_rule", "ring_order", "not_proven",
-                "gate_set", "symbol_relation", "source_profile"},
+                "gate_set", "symbol_relation", "source_profile", "rewrite_step"},
     "unsupported": {"version", "unknown_member", "unknown_gate", "claim_type", "evidence_type", "target_kind",
-                    "angle_rule_name", "resource_limit", "feature", "undecided"},
+                    "angle_rule_name", "resource_limit", "feature", "undecided", "rewrite_rule"},
 }  # fmt: skip
 
 

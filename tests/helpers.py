@@ -169,3 +169,30 @@ def source(text: str) -> dict:
 
 def load11(name: str) -> dict:
     return json.loads((EXAMPLES11 / name).read_text())
+
+
+# -- version 1.2 -----------------------------------------------------------------
+
+EXAMPLES12 = EXAMPLES / "v1.2"
+
+
+def v12(cert: dict, requires=None) -> dict:
+    """Turn a certificate into a 1.2 file: version, `requires` (derived, with zx-rewrite for that
+    evidence, unless given), ring order, hashes."""
+    cert["qucert_version"] = "1.2"
+    cert["ring_order"] = derived_ring_order(cert)
+    if requires is None:
+        requires = features(cert)
+        if isinstance(cert.get("evidence"), dict) and cert["evidence"].get("type") == "zx-rewrite":
+            requires = sorted(requires + ["zx-rewrite"])
+    cert["requires"] = requires
+    return seal(cert)
+
+
+def zx_cert(a, b, steps, **kw) -> dict:
+    """An equivalence pass up to a global phase with evidence zx-rewrite, as a 1.2 file."""
+    return v12(equiv(a, b, "pass", {"type": "zx-rewrite", "steps": steps}, **kw))
+
+
+def load12(name: str) -> dict:
+    return json.loads((EXAMPLES12 / name).read_text())

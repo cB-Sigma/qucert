@@ -40,7 +40,7 @@ dev = ["pytest>=8", "numpy", "build>=1.2", "twine>=5"]
 Homepage = "https://github.com/cB-Sigma/qucert"
 Source = "https://github.com/cB-Sigma/qucert"
 Issues = "https://github.com/cB-Sigma/qucert/issues"
-Changelog = "https://github.com/cB-Sigma/qucert/releases"
+Changelog = "https://github.com/cB-Sigma/qucert/blob/main/CHANGELOG.md"
 Specification = "https://github.com/cB-Sigma/qassert/blob/main/docs/certificates.md"
 qassert = "https://github.com/cB-Sigma/qassert"
 
@@ -54,7 +54,7 @@ path = "src/qucert/_version.py"
 packages = ["src/qucert"]
 
 [tool.hatch.build.targets.sdist]
-include = ["src/qucert", "tests", "README.md", "LICENSE", "pyproject.toml", ".gitattributes"]
+include = ["src/qucert", "tests", "README.md", "CHANGELOG.md", "LICENSE", "pyproject.toml", ".gitattributes"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

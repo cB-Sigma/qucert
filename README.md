@@ -2,7 +2,7 @@
 
 An independent checker for [qassert](https://github.com/cB-Sigma/qassert)
 proof certificates. qucert checks certificates in the qucert format, versions
-1.0 and 1.1
+1.0, 1.1 and 1.2
 (spec: [docs/certificates.md](https://github.com/cB-Sigma/qassert/blob/main/docs/certificates.md)).
 
 A certificate is a JSON file holding one or two gate lists and one claim about
@@ -28,6 +28,7 @@ What a certificate can prove depends on its evidence:
 | `symbolic` | 1.1 | any angle, up to 7 qubits | an identity in the angles, checked exactly on a grid of roots of unity |
 | `stabilizer-tableau` | 1.1 | Clifford circuits, up to 16384 qubits | Pauli propagation |
 | `phase-polynomial` | 1.1 | `x`, `cx`, `swap` and diagonal gates, any angle, up to 16384 qubits | exact canonical form |
+| `zx-rewrite` | 1.2 | equivalence up to a global phase: any gate (a controlled gate on at most 6 qubits), any angle, up to 16384 qubits | builds the ZX diagram of "`a`, then the inverse of `b`" itself and replays the certificate's derivation step by step, testing each rule's condition exactly |
 
 ## Install
 
@@ -48,8 +49,8 @@ $ qucert check --source circuit=bell.qasm cert.json   # also compare a source fi
 | exit code | meaning |
 |---|---|
 | 0 | `valid`: well formed, and the claim is proven for the gate lists in the file |
-| 1 | `invalid`: malformed, inconsistent, or the claim is not proven (reason codes `malformed`, `hash_mismatch`, `source_mismatch`, `angle_rule`, `ring_order`, `not_proven`, `gate_set`, `symbol_relation`, `source_profile`) |
-| 2 | `unsupported`: newer version or extension (`version`, `unknown_member`, `feature`, ...), a resource limit (`resource_limit`), or an approximate test that neither proved nor refuted the claim (`undecided`); says nothing about the claim |
+| 1 | `invalid`: malformed, inconsistent, or the claim is not proven (reason codes `malformed`, `hash_mismatch`, `source_mismatch`, `angle_rule`, `ring_order`, `not_proven`, `gate_set`, `symbol_relation`, `source_profile`, `rewrite_step`) |
+| 2 | `unsupported`: newer version or extension (`version`, `unknown_member`, `feature`, `rewrite_rule`, ...), a resource limit (`resource_limit`), or an approximate test that neither proved nor refuted the claim (`undecided`); says nothing about the claim |
 | 3 | the checker could not run (unreadable file, bad usage) |
 
 With several files the exit code is the worst one (3, then 1, then 2, then 0).
@@ -62,6 +63,11 @@ result.status      # "valid" | "invalid" | "unsupported"
 result.reason      # reason code, None when valid
 result.report      # scope, ring_order, delta, tau, circuit hashes, evidence, work, ...
 ```
+
+With evidence `zx-rewrite` an `invalid` result (`rewrite_step`, `not_proven`)
+says that the derivation is broken, not that the circuits differ: that
+evidence has no fail claims. The report gives the number of `steps`, the work
+and, for a step that does not apply, its index (`failed_step`, from 0).
 
 With evidence `interval` (and the cosine comparisons of `phase-polynomial`) a
 test has three outcomes: proven (`valid`), refuted (`invalid`, `not_proven`),
@@ -109,11 +115,15 @@ phase, a witness, a symbol) makes a certificate `invalid`, never wrongly
 | `phasepoly.py` | evidence `phase-polynomial` | 21 |
 | `binary64.py` | IEEE 754 binary64 with integers and rationals | 22.2 |
 | `qasm.py` | the source text profile `qasm2-flat`: parser and lowering | 22 |
-| `checker.py` | the procedure in order; results and report | 2, 10, 12, 16.1, 23 |
+| `zx.py` | evidence `zx-rewrite`: diagrams and phases, the translation of a gate list, the seven rules, the replay | 29 - 34 |
+| `checker.py` | the procedure in order; results and report | 2, 10, 12, 16.1, 23, 29 |
 | `cli.py` | command line | 10 |
 
 A file with `"qucert_version": "1.0"` takes exactly the path it took before
-1.1 existed: none of the 1.1 modules is reached.
+1.1 existed: none of the 1.1 modules is reached. A file with minor version 1
+takes the path it took before 1.2 existed: `zx-rewrite` is not a feature
+there (`unsupported`, `feature`) and not an evidence type (`unsupported`,
+`evidence_type`).
 
 ## Limits
 
@@ -140,6 +150,17 @@ grid points; `stabilizer-tableau` and `phase-polynomial` up to 16384 wires.
 `W` is charged before the work it stands for, so `--max-work` bounds a check
 of any evidence type; the report's `work` is the amount charged. A source
 text adds no work beyond the gate list it has to equal (22.1).
+
+For evidence `zx-rewrite` (version 1.2) the limits and `W` are those of
+section 34: at most 2^22 steps, at most 2^22 vertices made by the translation,
+a phase product of at most 6 wires (beyond that the gate is outside the gate
+set, `invalid`), and `W = 2n + (work of the translation) + (work of the
+steps) <= 2^32`, charged primitive by primitive and step by step (each step
+after its condition has held, before its effect). `qucert.Limits` has
+`max_zx_steps` and `max_zx_spiders` besides `work_budget`. qucert replays
+about one to one and a half million units of work per second, so the default
+budget bounds a check at roughly an hour; the certificates qassert emits
+(`W` of a few thousand) take milliseconds.
 
 An internal error is reported as `unsupported` with reason `internal_error`.
 
@@ -220,6 +241,62 @@ behaviour:
 - Statements that produce no gate (`id`, `barrier`, `measure`) are handled
   without a loop over their registers.
 
+### 1.2
+
+Part III (sections 29 to 37) was implemented from its text alone, without
+reading qassert's implementation; the examples of `docs/examples/v1.2` were
+used afterwards, as black-box test vectors (`tests/data/examples/v1.2`). Where
+the text leaves a choice, qucert takes the reading below. Each still rejects
+whatever the other reading rejects; where the two differ only in *which*
+rejection, the reason is given.
+
+| # | point | sections | qucert's reading | why |
+|---|---|---|---|---|
+| 1 | an unknown member of `zx-rewrite` evidence together with a claim that point 1 of 33 rejects | 16.1, 33 | `unsupported` (`unknown_member`), decided before the claim | 16.1 answers what a later version may add as `unsupported`; a later minor version could add a member of this evidence that admits other claims |
+| 2 | "in this order" in point 2 of 33 | 33 | each condition is decided for *all* steps before the next condition: a step that is not a non-empty list with a string first is `malformed` wherever it is; then an unknown rule anywhere is `unsupported` (`rewrite_rule`), also when an earlier step has malformed arguments; then the arguments | the bullets are a list of conditions in order, and "all of this is decided for all steps before any step is applied"; the result then does not depend on where in the list the steps are |
+| 3 | when the gate set (31.3) is decided | 31.2, 31.3, 33, 34 | for the whole gate list `C` (point 4 of 33), before the translation starts and before anything is charged; after the tolerance (point 3) | 31.3 defines the gate set per gate, statically; deciding it as each `PHASE` is reached would make a file `unsupported` or `invalid` (`gate_set`) depending on the budget. Both reject |
+| 4 | a 1.1 file with evidence `zx-rewrite` and a wide circuit | 16.4, 29.1 | `unsupported` (`evidence_type`), as qucert 0.1.0 answered | 29.1: for a minor-1 file a 1.2 checker returns what 16.1 says, and "neither can be valid or invalid"; qucert decides an unknown evidence type before the width rule of 16.4, which concerns the 1.1 evidence types |
+| 5 | a 1.2 file without evidence `zx-rewrite` (only 1.0 and 1.1 content) | 29.1, 16.1 | checked as usual, `valid` if it holds | 29.1's "SHOULD write the lowest version" is a rule for generators; a checker processes a minor version by the rules it knows (16.1). Rejecting would turn a SHOULD into a MUST |
+| 6 | `id` with exactly one boundary neighbour: which `s` is meant in `s XOR 1` | 32.1 | the type of the edge from `v` to the boundary neighbour (qucert computes `s XOR t` of both edges, which is the same, because the edge to the spider is Hadamard by (G2)) | "say `a`" renames the neighbours; the type of the edge to the spider is always 1, and only this reading is sound (the tensor tests confirm it) |
+| 7 | a `z` reached inside another row with exactly one control (`x` with one control, the last `z` of `iswap` without controls, `swap`'s `x` with one control in `K + {q0}`...) | 31.3 | `CZ(c, t)`, not `PHASE(pi; {c, t})` | the first row applies to every `z` "with exactly one control", and the written-out forms of 31.3 (`x` with one control, `iswap`) require it; the vertex numbers depend on it |
+| 8 | the work `2n` and the completion of the diagram | 31.1, 34 | `2n` is charged once, when the translation starts; the `n` closing edges are not charged separately | 34 charges primitives and steps only; the worked examples of section 36 (`W = 2 + 6` for `h t h rx(-pi/4)`) agree |
+| 9 | the limits "2^22 steps" and "2^22 spiders" | 33, 34 | inclusive: exactly 2^22 is allowed, one more is `unsupported` (`resource_limit`); the vertices `unfuse` makes do not count toward the second | as every other limit of sections 11, 23 and 34 ("at most"); 34 counts "every new vertex of section 31" |
+| 10 | report of the index of a failing step | 33 | `failed_step` (from 0) for `invalid` (`rewrite_step`) and for a budget that runs out during the replay; not for `not_proven` at the end | "the index of the step at which it stopped" |
+
+One statement of the specification is not right as written (informative
+text, no rule is affected): section 36 and the README of
+`docs/examples/v1.2` say that a 1.1 checker answers `unsupported`
+(`feature`) for every file of that directory. For
+`invalid/missing-feature.json`, whose `requires` is empty, it cannot: no
+unknown feature is listed, so a 1.1 checker gets to the evidence and answers
+`unsupported` (`evidence_type`) (qucert 0.1.0 does). Nothing in part III
+was found unsound: the factors of all seven rules and the translation of
+every gate were checked numerically (below).
+
+How 1.2 is tested (`tests/test_zx*.py`, standard library only):
+
+- every rule on random small graph-like diagrams, evaluated as tensors before
+  and after the step by the tests' own evaluator of the sum of 30.3
+  (`tests/zxeval.py`), against the factor `c` that section 32 states; the
+  conditions restated in the test, so that qucert must accept a candidate
+  step exactly when the restated condition holds; the work of each step;
+  (G1) to (G3) after it; the degenerate instances of 32.8;
+- the translation of every gate of the vocabulary without and with up to
+  two controls (all combinations of open and closed controls), some with up
+  to five, against the matrix of section 4 up to a non-zero factor, and the
+  same for the inverse of 20.4; the vertex numbering of the Toffoli gate;
+  the work of the primitives;
+- the examples of `docs/examples/v1.2`, each with the documented result,
+  steps and `W`, a budget of exactly `W` and of `W - 1`; tampered
+  derivations and circuits; the order of checks; booleans and strings for
+  integers; version and feature mismatches; limits;
+- random end-to-end proofs: random circuits against rewritten versions of
+  themselves, a small greedy rewriter of the tests' own
+  (`tests/zxgreedy.py`) that finds derivations, which qucert must accept,
+  and mutations of them (last step dropped, a vertex that is not there, a
+  false claim with the same steps), which it must reject; the same rewriter
+  on false claims never reaches the identity diagram.
+
 ### A soundness bug that the cross-check found
 
 Revisions of qucert before this fix could return `valid` for a false
@@ -242,9 +319,10 @@ $ python3 -m venv .venv && .venv/bin/pip install -e '.[dev]'
 $ .venv/bin/pytest
 ```
 
-`numpy` (in the `dev` extra) is used only by `tests/test_gates.py` for
-floating-point cross-checks; without it those tests are skipped. It is never
-imported at run time.
+`numpy` (in the `dev` extra) is used only by some tests (`tests/test_gates.py`
+and a few others) for floating-point cross-checks; without it those tests are
+skipped. It is never imported at run time. The tests of version 1.2 do not
+need it.
 
 ## License
 

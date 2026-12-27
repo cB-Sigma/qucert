@@ -1,9 +1,10 @@
-"""The top-level procedure (spec sections 2, 10, 12 and 16), in the order of sections 10 and 16.1:
+"""The top-level procedure (spec sections 2, 10, 12, 16 and 29), in the order of sections 10 and 16.1:
 parse; version, top-level member names and `requires`; structure; hashes; circuits and angles; ring
 order; source texts; claim.
 
 A file with qucert_version "1.0" is checked by the rules of part I alone (`v11` false below): it takes
-exactly the path it took before version 1.1 existed."""
+exactly the path it took before version 1.1 existed.  A file with minor version 1 is checked by parts I
+and II exactly as before version 1.2 existed; minor version 2 or higher adds part III (`v12`)."""
 
 from __future__ import annotations
 
@@ -12,7 +13,7 @@ import json
 import os
 import re
 
-from . import interval, jsonio, phasepoly, qasm, symbolic, tableau
+from . import interval, jsonio, phasepoly, qasm, symbolic, tableau, zx
 from .claims import EVIDENCE_MEMBERS, Context, verify
 from .claims11 import parse_equivalence, parse_state
 from .errors import INVALID, UNSUPPORTED, VALID, CheckFailure, Invalid, Limits, Result, Unsupported, malformed
@@ -24,6 +25,7 @@ _NAME = re.compile(r"[a-z][a-z0-9_]{0,31}")
 _REQUIRED = ("qucert_version", "angle_rule", "ring_order", "circuits", "claim", "evidence", "sha256")
 _OPTIONAL = ("generator", "context")
 FEATURES = ("rational-angles", "source-text", "wide")  # section 16.1
+FEATURES_12 = FEATURES + ("zx-rewrite",)  # section 29.1, in byte order
 # Section 16.2: evidence type -> (verifier of a state claim or None, verifier of an equivalence).
 EVIDENCE_11 = {
     "interval": (interval.verify_state, interval.verify_equivalence),
@@ -59,8 +61,11 @@ def _run(data: bytes, sources: dict, limits: Limits, report: dict) -> None:
     if version.split(".")[0] != "1":
         raise Unsupported("version", f"certificate major version {version.split('.')[0][:20]} is not 1")
 
-    # A 1.0 file is checked by part I alone; any later minor version by parts I and II (section 12).
-    v11 = version != "1.0"
+    # A 1.0 file is checked by part I alone; minor version 1 by parts I and II (section 16.1); minor
+    # version 2 or higher by parts I, II and III (section 29.1).
+    minor = int(version.split(".")[1])
+    v11, v12 = minor >= 1, minor >= 2
+    known = FEATURES_12 if v12 else FEATURES
 
     # Top-level structure (section 2).  In a 1.1 file the member names and `requires` come before
     # anything else is validated, and an unknown one is 'unsupported' (16.1, order of checks).
@@ -72,7 +77,7 @@ def _run(data: bytes, sources: dict, limits: Limits, report: dict) -> None:
         requires = cert.get("requires")
         if isinstance(requires, list):
             for name in requires:
-                if isinstance(name, str) and name not in FEATURES:
+                if isinstance(name, str) and name not in known:
                     raise Unsupported("feature", f"unknown feature {name[:40]!r} in requires")
         check_members(cert, "certificate", _REQUIRED + ("requires",), _OPTIONAL)
         if (not isinstance(requires, list) or not all(isinstance(name, str) for name in requires)
@@ -130,8 +135,10 @@ def _run(data: bytes, sources: dict, limits: Limits, report: dict) -> None:
             "rational-angles": any(c.has_rad for c in circuits.values()),
             "source-text": any(c.source is not None and "text" in c.source for c in circuits.values()),
             "wide": any(c.num_qubits > MAX_QUBITS for c in circuits.values()),
+            # 29.1: evidence of type zx-rewrite (a name a minor-1 file cannot list: see above)
+            "zx-rewrite": v12 and isinstance(cert["evidence"], dict) and cert["evidence"].get("type") == "zx-rewrite",
         }
-        if features != tuple(name for name in FEATURES if used[name]):
+        if features != tuple(name for name in known if used[name]):
             raise malformed("requires must list exactly the features the file uses")
     for name, content in sources.items():
         source = circuits[name].source if name in circuits else None
@@ -162,10 +169,10 @@ def _run(data: bytes, sources: dict, limits: Limits, report: dict) -> None:
             report["circuits"][name]["source_text_checked"] = True
             report["note"] = NOTE_TEXT
 
-    # Claim (sections 8 and 9; sections 16.2 and 18 to 21 for the evidence of version 1.1).
+    # Claim (sections 8 and 9; sections 16.2 and 18 to 21 for the evidence of version 1.1; 33 for 1.2).
     ctx = Context(circuits, N, deltas, limits)
     try:
-        proven = _verify(cert["claim"], cert["evidence"], ctx, report, v11, features)
+        proven = _verify(cert["claim"], cert["evidence"], ctx, report, v11, v12, features)
     finally:
         report["work"] = ctx.work  # sections 11, 23: the work charged; W itself whenever the check is valid
     if proven is None:  # section 17
@@ -189,9 +196,11 @@ def _check_text(name: str, circuit, raw_gates: list, max_k: int, limits: Limits)
         raise Invalid("source_mismatch", f"circuit {name!r} is not the lowering of its source text")
 
 
-def _verify(claim, evidence, ctx: Context, report: dict, v11: bool, features: tuple):
+def _verify(claim, evidence, ctx: Context, report: dict, v11: bool, v12: bool, features: tuple):
     """True: proven.  False: not proven / refuted.  None: undecided (section 17)."""
     kind = evidence.get("type") if isinstance(evidence, dict) else None
+    if v12 and kind == "zx-rewrite":
+        return _verify_zx(claim, evidence, ctx, report)
     if not v11 or not isinstance(kind, str) or kind not in EVIDENCE_11:
         # 16.2: a 1.0 evidence type in a file that has an angle in radians or a wide circuit is malformed.
         if isinstance(kind, str) and kind in EVIDENCE_MEMBERS and ("rational-angles" in features or "wide" in features):
@@ -210,6 +219,21 @@ def _verify(claim, evidence, ctx: Context, report: dict, v11: bool, features: tu
         raise malformed(f"evidence {kind!r} does not go with a {claim['type']} claim")
     parsed = (parse_state if is_state else parse_equivalence)(claim, ctx, report)
     return verifier(parsed, evidence, ctx, report)
+
+
+def _verify_zx(claim, evidence, ctx: Context, report: dict) -> bool:
+    """Section 33.  An unknown member of the evidence is decided first (16.1: unsupported before
+    malformed), then the claim (point 1), then the rest in the order of section 33.  A wide circuit is
+    allowed with this evidence (29.2)."""
+    report["evidence"] = "zx-rewrite"
+    zx.check_evidence_members(evidence)
+    if not isinstance(claim, dict) or not isinstance(claim.get("type"), str):
+        raise malformed("claim must be an object with a string member 'type'")
+    if claim["type"] not in ("state", "equivalence"):
+        raise Unsupported("claim_type", f"unknown claim type {claim['type'][:40]!r}")
+    if claim["type"] == "state":  # 29.2
+        raise malformed("evidence 'zx-rewrite' does not go with a state claim")
+    return zx.verify_equivalence(parse_equivalence(claim, ctx, report), evidence, ctx, report)
 
 
 def check_bytes(data: bytes, *, sources: dict | None = None, limits: Limits | None = None) -> Result:

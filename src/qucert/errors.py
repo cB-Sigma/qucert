@@ -21,14 +21,15 @@ class CheckFailure(Exception):
 
 class Invalid(CheckFailure):
     """Sections 10 and 17: malformed, hash_mismatch, source_mismatch, angle_rule, ring_order, not_proven,
-    gate_set, symbol_relation, source_profile."""
+    gate_set, symbol_relation, source_profile, rewrite_step."""
 
     status = INVALID
 
 
 class Unsupported(CheckFailure):
     """Section 10: version, unknown_member, unknown_gate, claim_type, evidence_type,
-    target_kind, angle_rule_name, resource_limit, feature, undecided (and internal_error, see README)."""
+    target_kind, angle_rule_name, resource_limit, feature, undecided, rewrite_rule (and internal_error, see
+    README)."""
 
     status = UNSUPPORTED
 
@@ -55,6 +56,9 @@ class Limits:
     max_symbolic_qubits: int = 7
     max_symbols: int = 8
     max_grid_points: int = 4096
+    # Section 34 (evidence zx-rewrite of version 1.2).
+    max_zx_steps: int = 2**22
+    max_zx_spiders: int = 2**22  # vertices the translation of section 31 makes
 
 
 @dataclass(frozen=True)
