@@ -25,12 +25,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # macOS on one Python only: the free plan's few org-wide macOS runners left queued jobs cancelled.
+        # macOS runs in its own workflow (macos.yml: weekly, on demand and on release tags): the
+        # free plan's few organisation-wide macOS runners left queued jobs here cancelled.
         os: [ubuntu-latest, windows-latest]
         python-version: ["3.11", "3.12", "3.13"]
-        include:
-          - os: macos-latest
-            python-version: "3.12"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
