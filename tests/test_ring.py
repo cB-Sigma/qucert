@@ -7,9 +7,9 @@ from fractions import Fraction
 
 import pytest
 
-from qcert import ring
-from qcert.errors import Unsupported
-from qcert.ring import Cyc, vconj, vmono, vmul, vnorm2
+from qucert import ring
+from qucert.errors import Unsupported
+from qucert.ring import Cyc, vconj, vmono, vmul, vnorm2
 
 
 def value(c, den=1) -> complex:

@@ -7,8 +7,8 @@ from fractions import Fraction
 
 import pytest
 
-from qcert import num
-from qcert.errors import Invalid
+from qucert import num
+from qucert.errors import Invalid
 
 from helpers import f64
 

@@ -25,8 +25,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        # macOS on one Python only: the free plan's few org-wide macOS runners left queued jobs cancelled.
+        os: [ubuntu-latest, windows-latest]
         python-version: ["3.11", "3.12", "3.13"]
+        include:
+          - os: macos-latest
+            python-version: "3.12"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -87,10 +91,10 @@ jobs:
         run: |
           python -m venv /tmp/wheel-env
           /tmp/wheel-env/bin/pip install dist/*.whl
-          /tmp/wheel-env/bin/qcert --version
-          /tmp/wheel-env/bin/qcert check tests/data/examples/*.json
+          /tmp/wheel-env/bin/qucert --version
+          /tmp/wheel-env/bin/qucert check tests/data/examples/*.json
           set +e
-          /tmp/wheel-env/bin/qcert check tests/data/examples/invalid/*.json
+          /tmp/wheel-env/bin/qucert check tests/data/examples/invalid/*.json
           code=$?
           set -e
           test "$code" -eq 1
@@ -100,9 +104,9 @@ jobs:
           path: dist/
 
   stdlib-only:
-    # qcert must need nothing but the standard library at run time: install the wheel with
+    # qucert must need nothing but the standard library at run time: install the wheel with
     # --no-deps into a clean venv, check that nothing else got installed, run the examples, and
-    # check that every module loaded by a check is qcert's own or from the standard library.
+    # check that every module loaded by a check is qucert's own or from the standard library.
     name: stdlib only at run time (Python ${{ matrix.python-version }})
     needs: build
     runs-on: ubuntu-latest
@@ -126,14 +130,14 @@ jobs:
           /tmp/clean-env/bin/python -m pip install --no-deps --no-index dist/*.whl
           # (Python 3.11 venvs also get setuptools from ensurepip.)
           /tmp/clean-env/bin/python -m pip list --format freeze | tee /tmp/installed.txt
-          if grep -v -E '^(pip|setuptools|qcert)==' /tmp/installed.txt; then
+          if grep -v -E '^(pip|setuptools|qucert)==' /tmp/installed.txt; then
             echo "unexpected packages in the clean venv" >&2; exit 1
           fi
       - name: Check the examples
         run: |
-          /tmp/clean-env/bin/qcert check tests/data/examples/*.json
+          /tmp/clean-env/bin/qucert check tests/data/examples/*.json
           set +e
-          /tmp/clean-env/bin/qcert check tests/data/examples/invalid/*.json
+          /tmp/clean-env/bin/qucert check tests/data/examples/invalid/*.json
           code=$?
           set -e
           test "$code" -eq 1
@@ -144,12 +148,12 @@ jobs:
           import sys
           before = set(sys.modules)  # whatever the interpreter itself loaded (site, sitecustomize)
           import pathlib
-          import qcert
+          import qucert
           for path in sorted(pathlib.Path(sys.argv[1]).rglob("*.json")):
-              print(path.name, qcert.check(path.read_bytes()).status)
+              print(path.name, qucert.check(path.read_bytes()).status)
           top = {name.partition(".")[0] for name in set(sys.modules) - before}
-          foreign = sorted(top - set(sys.stdlib_module_names) - set(sys.builtin_module_names) - {"qcert", "__main__"})
-          print("top-level modules loaded by qcert:", " ".join(sorted(top)))
+          foreign = sorted(top - set(sys.stdlib_module_names) - set(sys.builtin_module_names) - {"qucert", "__main__"})
+          print("top-level modules loaded by qucert:", " ".join(sorted(top)))
           if foreign:
               sys.exit(f"non-stdlib modules loaded: {foreign}")
           PY

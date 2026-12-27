@@ -6,7 +6,7 @@ import json
 
 import pytest
 
-import qcert
+import qucert
 from helpers import EXAMPLES, load, seal
 
 NAMES = sorted(p.name for p in EXAMPLES.glob("*.json"))
@@ -73,7 +73,7 @@ def variants(cert):
 def test_any_change_without_new_hashes_is_rejected(name):
     count = 0
     for path, new, changed in variants(load(name)):
-        result = qcert.check(changed)
+        result = qucert.check(changed)
         assert result.status in ("invalid", "unsupported"), (path, new)
         assert result.reason != "internal_error", (path, new)
         count += 1
@@ -84,7 +84,7 @@ def test_any_change_without_new_hashes_is_rejected(name):
 def test_changes_with_new_hashes_never_crash(name):
     harmless = ("context", "generator")
     for path, new, changed in variants(load(name)):
-        result = qcert.check(seal(changed))
+        result = qucert.check(seal(changed))
         assert result.status in STATUSES and result.reason != "internal_error", (path, new, result.message)
         top = path[0] if path else None
         if top == "context" and (len(path) > 1 or new == "<added>"):
@@ -108,7 +108,7 @@ def test_flipped_verdict_is_not_proven(name):
     if cert["claim"]["type"] == "equivalence":  # give the flipped claim the evidence form it takes
         cert["evidence"] = ({"type": "witness", "x": 0, "y": 0, "s": 0} if cert["claim"]["verdict"] == "fail"
                             else {"type": "phase", "power": 0})
-    result = qcert.check(seal(cert))
+    result = qucert.check(seal(cert))
     assert (result.status, result.reason) == ("invalid", "not_proven")
     if cert["claim"]["type"] == "equivalence":  # ... and no evidence value rescues it
         n, order = 1, cert["ring_order"]
@@ -116,7 +116,7 @@ def test_flipped_verdict_is_not_proven(name):
                    [{"type": "witness", "x": x, "y": y, "s": s} for x in range(2**n) for y in range(x, 2**n)
                     for s in range(4 if x != y else 1)]):
             cert["evidence"] = ev
-            assert qcert.check(seal(cert)).reason == "not_proven", ev
+            assert qucert.check(seal(cert)).reason == "not_proven", ev
 
 
 def test_specific_tampering():
@@ -125,7 +125,7 @@ def test_specific_tampering():
     def changed(edit):
         c = copy.deepcopy(cert)
         edit(c)
-        return qcert.check(seal(c))
+        return qucert.check(seal(c))
 
     assert changed(lambda c: None).ok
     assert changed(lambda c: c.update(ring_order=8)).reason == "ring_order"
@@ -164,17 +164,17 @@ def test_hashes_are_checked_separately():
     from helpers import digest
 
     cert["sha256"] = digest(cert)  # top level consistent, circuit hash wrong
-    assert qcert.check(cert).reason == "hash_mismatch"
+    assert qucert.check(cert).reason == "hash_mismatch"
     cert = load("bell-state-pass.json")
     for bad in (cert["sha256"].upper(), cert["sha256"][:-1], cert["sha256"] + "0", 5):
         cert["sha256"] = bad
-        assert qcert.check(cert).reason == "malformed"
+        assert qucert.check(cert).reason == "malformed"
     # whitespace and member order are not part of the hash; content is
     cert = load("bell-state-pass.json")
     shuffled = json.dumps(dict(reversed(list(cert.items()))), indent=7).encode()
-    assert qcert.check(shuffled).ok
+    assert qucert.check(shuffled).ok
     cert["context"]["description"] += " "
-    assert qcert.check(cert).reason == "hash_mismatch"
+    assert qucert.check(cert).reason == "hash_mismatch"
 
 
 def test_source_comparison():
@@ -185,17 +185,17 @@ def test_source_comparison():
     cert["circuits"]["circuit"]["source"] = {"format": "openqasm2", "sha256": hashlib.sha256(qasm).hexdigest(),
                                              "size": len(qasm), "name": "bell.qasm"}
     seal(cert)
-    plain = qcert.check(cert)
+    plain = qucert.check(cert)
     assert plain.ok and plain.report["circuits"]["circuit"]["source_compared"] is False
-    compared = qcert.check(cert, sources={"circuit": qasm})
+    compared = qucert.check(cert, sources={"circuit": qasm})
     assert compared.ok and compared.report["circuits"]["circuit"]["source_compared"] is True
-    assert qcert.check(cert, sources={"circuit": qasm + b"\n"}).reason == "source_mismatch"
-    assert qcert.check(cert, sources={"circuit": qasm.replace(b"h", b"x")}).reason == "source_mismatch"
-    assert qcert.check(cert, sources={"other": qasm}).reason == "source_mismatch"
-    assert qcert.check(load("bell-state-pass.json"), sources={"circuit": qasm}).reason == "source_mismatch"
+    assert qucert.check(cert, sources={"circuit": qasm + b"\n"}).reason == "source_mismatch"
+    assert qucert.check(cert, sources={"circuit": qasm.replace(b"h", b"x")}).reason == "source_mismatch"
+    assert qucert.check(cert, sources={"other": qasm}).reason == "source_mismatch"
+    assert qucert.check(load("bell-state-pass.json"), sources={"circuit": qasm}).reason == "source_mismatch"
     for edit, reason in ((lambda s: s.update(size=-1), "malformed"), (lambda s: s.update(sha256="abc"), "malformed"),
                          (lambda s: s.pop("format"), "malformed"), (lambda s: s.update(format=1), "malformed"),
                          (lambda s: s.update(url="http://x"), "unknown_member")):
         c = copy.deepcopy(cert)
         edit(c["circuits"]["circuit"]["source"])
-        assert qcert.check(seal(c)).reason == reason
+        assert qucert.check(seal(c)).reason == reason

@@ -1,6 +1,6 @@
 """Test helpers: build certificates by hand.
 
-Hashes use the json.dumps formula quoted in the specification, not qcert's
+Hashes use the json.dumps formula quoted in the specification, not qucert's
 own canonical writer, so the two are cross-checked by every test.
 """
 

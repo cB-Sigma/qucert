@@ -5,8 +5,8 @@ import random
 
 import pytest
 
-from qcert import jsonio
-from qcert.errors import Invalid
+from qucert import jsonio
+from qucert.errors import Invalid
 
 
 def spec_canonical(v) -> bytes:

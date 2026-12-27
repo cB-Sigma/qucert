@@ -8,8 +8,8 @@ from fractions import Fraction
 
 import pytest
 
-import qcert
-from qcert import Limits
+import qucert
+from qucert import Limits
 from helpers import ATOL, EXAMPLES, circ, equiv, g, load, rat, seal, state, vector
 
 FILES = sorted(EXAMPLES.rglob("*.json"))
@@ -32,7 +32,7 @@ def test_fuzz_bytes(path):
     data = path.read_bytes().rstrip()
     rng = random.Random(path.name)
     for cut in list(range(0, len(data), 7)) + [len(data) - 1]:
-        assert sane(qcert.check(data[:cut])).status == "invalid"
+        assert sane(qucert.check(data[:cut])).status == "invalid"
     for _ in range(1500):
         mutated = bytearray(data)
         for _ in range(rng.randrange(1, 4)):
@@ -45,7 +45,7 @@ def test_fuzz_bytes(path):
                 mutated[pos:pos] = bytes(rng.randrange(256) for _ in range(rng.randrange(1, 4)))
             else:
                 mutated[pos:pos] = rng.choice([b"[", b"{", b'"', b"1e9", b"-", b"\\", b"}", b"]", b",", b"null", b"NaN"])
-        result = sane(qcert.check(bytes(mutated)))
+        result = sane(qucert.check(bytes(mutated)))
         # the hash covers everything: a mutated file is valid only if it parses to the same value
         if result.ok:
             assert json.loads(mutated) == json.loads(data)
@@ -87,7 +87,7 @@ def test_fuzz_structure():
                 break
         if rng.random() < 0.9:
             seal(cert)
-        result = sane(qcert.check(cert))
+        result = sane(qucert.check(cert))
         seen.add((result.status, result.reason))
     assert len(seen) >= 8, seen
 
@@ -95,10 +95,10 @@ def test_fuzz_structure():
 def test_fuzz_top_level_values():
     rng = random.Random(8)
     for value in JUNK + [random_json(rng) for _ in range(2000)]:
-        sane(qcert.check(json.dumps(value).encode()))
+        sane(qucert.check(json.dumps(value).encode()))
     for data in (b"", b"\x00", b"\xff\xfe", b"{}", b"[]", b"null", b'{"qcert_version":"1.0"}', b" " * 1000,
                  b'{"sha256":' * 40, bytes(range(256))):
-        assert sane(qcert.check(data)).status == "invalid"
+        assert sane(qucert.check(data)).status == "invalid"
 
 
 def test_random_gate_lists_never_crash():
@@ -117,7 +117,7 @@ def test_random_gate_lists_never_crash():
             gates.append(gate)
         a = {"num_qubits": n, "gates": gates, "sha256": ""}
         cert = equiv(a, copy.deepcopy(a), "pass", {"type": "phase", "power": 0}, ring_order=rng.choice([8, 16, 32, 64]))
-        result = sane(qcert.check(cert))
+        result = sane(qucert.check(cert))
         if result.ok:  # a circuit always equals itself
             assert result.report["ring_order"] == cert["ring_order"]
         else:
@@ -130,13 +130,13 @@ EV0 = {"type": "phase", "power": 0}
 
 
 def reason(cert, **kw):
-    result = sane(qcert.check(cert, **kw))
+    result = sane(qucert.check(cert, **kw))
     return result.status if result.ok else f"{result.status}:{result.reason}"
 
 
 def test_file_size_limit():
     data = (EXAMPLES / "bell-state-pass.json").read_bytes()
-    assert qcert.check(data, limits=Limits(max_file_bytes=len(data))).ok
+    assert qucert.check(data, limits=Limits(max_file_bytes=len(data))).ok
     assert reason(data, limits=Limits(max_file_bytes=len(data) - 1)) == "unsupported:resource_limit"
     assert reason(EXAMPLES / "bell-state-pass.json", limits=Limits(max_file_bytes=100)) == "unsupported:resource_limit"
 
@@ -147,7 +147,7 @@ def test_nesting_depth_limit():
     for _ in range(30):  # the members of context are at depth 3, so this value reaches depth 32
         deep = [deep]
     cert["context"]["deep"] = deep
-    assert qcert.check(json.dumps(seal(cert)).encode()).ok
+    assert qucert.check(json.dumps(seal(cert)).encode()).ok
     cert["context"]["deep"] = [deep]
     assert reason(json.dumps(seal(cert)).encode()) == "invalid:malformed"
     assert reason(b'{"context":' + b"[" * 100_000 + b"]" * 100_000 + b"}") == "invalid:malformed"
@@ -156,11 +156,11 @@ def test_nesting_depth_limit():
 def test_integer_string_limit_and_big_numbers():
     big = "1" + "0" * 4999  # 5000 characters
     ok = state(circ(1), vector([[[0, big]], []]), "pass", qubits=[0])
-    assert qcert.check(ok).ok
+    assert qucert.check(ok).ok
     too_long = state(circ(1), vector([[[0, "1" + "0" * 5000]], []]), "pass", qubits=[0])
     assert reason(too_long) == "invalid:malformed"
     huge_atol = state(circ(1), vector([[[0, 1]], []]), "pass", qubits=[0], atol=["1" + "0" * 4998 + "1", big])
-    assert qcert.check(huge_atol).ok  # report must not choke on long integers
+    assert qucert.check(huge_atol).ok  # report must not choke on long integers
     raw = json.dumps(ok).replace(f'"{big}"', big).encode()  # the same number as a JSON number
     assert reason(raw) == "invalid:malformed"
 
@@ -168,8 +168,8 @@ def test_integer_string_limit_and_big_numbers():
 def test_gate_count_limit():
     many = circ(1, *[g("t", 0)] * 16)
     cert = equiv(many, circ(1), "pass", EV0)
-    assert qcert.check(cert).ok
-    assert qcert.check(cert, limits=Limits(max_gates=16)).ok
+    assert qucert.check(cert).ok
+    assert qucert.check(cert, limits=Limits(max_gates=16)).ok
     assert reason(cert, limits=Limits(max_gates=15)) == "unsupported:resource_limit"
     assert Limits().max_gates == 2**20
 
@@ -210,8 +210,8 @@ def test_simulation_limits():
 
 
 def test_simulation_limit_boundary_values():
-    from qcert.claims import Context
-    from qcert.errors import Unsupported
+    from qucert.claims import Context
+    from qucert.errors import Unsupported
 
     def allowed(n, columns, d, limits=Limits()):
         try:
@@ -235,25 +235,25 @@ def test_simulation_limit_boundary_values():
 def test_work_budget():
     a = circ(3, *[g("h", 0)] * 10)
     cert = equiv(a, circ(3), "pass", EV0)
-    assert qcert.check(cert).ok
+    assert qucert.check(cert).ok
     # 8 columns * ((10 + 1) + (0 + 1)) gates * 8 amplitudes * d=4 * 4 = 12288 operations
-    assert qcert.check(cert, limits=Limits(work_budget=12288)).ok
+    assert qucert.check(cert, limits=Limits(work_budget=12288)).ok
     assert reason(cert, limits=Limits(work_budget=12287)) == "unsupported:resource_limit"
     assert reason(cert, limits=Limits(work_budget=0)) == "unsupported:resource_limit"
-    assert qcert.check(cert).report["work"] == 12288
+    assert qucert.check(cert).report["work"] == 12288
     assert Limits().work_budget == 2**32
 
 
 def test_width_limits_count_the_wires_of_every_simulated_circuit():
     """n is num_qubits of the simulated circuit (ancillas included), for target circuits as well."""
     one = vector([[[0, 1]], []])
-    assert qcert.check(state(circ(14), one, "pass", qubits=[0], logical=1)).ok
+    assert qucert.check(state(circ(14), one, "pass", qubits=[0], logical=1)).ok
     assert reason(state(circ(15), one, "pass", qubits=[0], logical=1)) == "unsupported:resource_limit"
     target = {"kind": "circuit", "circuit": "target", "logical_qubits": 1}
-    assert qcert.check(state(circ(1), target, "pass", qubits=[0], target_circuit=circ(14))).ok
+    assert qucert.check(state(circ(1), target, "pass", qubits=[0], target_circuit=circ(14))).ok
     too_wide = state(circ(1), target, "pass", qubits=[0], target_circuit=circ(15))
     assert reason(too_wide) == "unsupported:resource_limit"
-    assert qcert.check(too_wide, limits=Limits(max_state_qubits=15)).ok  # raisable, never skipped
+    assert qucert.check(too_wide, limits=Limits(max_state_qubits=15)).ok  # raisable, never skipped
 
 
 def test_default_work_budget_boundary():
@@ -271,11 +271,11 @@ def test_default_work_budget_boundary():
         return state(circ(n, p, *[cx] * (gates - 1)), target, "pass", qubits=list(range(n)),
                      target_circuit=circ(n), ring_order=512)
 
-    at = qcert.check(make(4094))
+    at = qucert.check(make(4094))
     assert at.ok and at.report["work"] == 2**32
-    over = qcert.check(make(4095))
+    over = qucert.check(make(4095))
     assert (over.status, over.reason) == ("unsupported", "resource_limit")
-    assert qcert.check(make(4095), limits=Limits(work_budget=2**32 + 2**20)).report["work"] == 2**32 + 2**20
+    assert qucert.check(make(4095), limits=Limits(work_budget=2**32 + 2**20)).report["work"] == 2**32 + 2**20
 
 
 def test_default_limits_are_the_specified_ones():
@@ -283,24 +283,24 @@ def test_default_limits_are_the_specified_ones():
     assert (limits.max_file_bytes, limits.max_coefficients, limits.max_ring_work) == (64 * 2**20, 2**22, 2**26)
     assert (limits.max_gates, limits.max_state_qubits, limits.max_unitary_qubits) == (2**20, 14, 7)
     assert limits.work_budget == 2**32
-    from qcert import jsonio, num, ring
+    from qucert import jsonio, num, ring
 
     assert (jsonio.MAX_DEPTH, num.MAX_INT_STRING, ring.SIGN_MAX_BITS) == (32, 5000, 2**17)
 
 
 def test_internal_errors_become_unsupported(monkeypatch):
-    from qcert import checker
+    from qucert import checker
 
     def boom(*args, **kwargs):
         raise ZeroDivisionError
 
     monkeypatch.setattr(checker, "verify", boom)
-    result = qcert.check(EXAMPLES / "bell-state-pass.json")
+    result = qucert.check(EXAMPLES / "bell-state-pass.json")
     assert (result.status, result.reason, result.exit_code) == ("unsupported", "internal_error", 2)
     monkeypatch.setattr(checker, "verify", lambda *a, **k: (_ for _ in ()).throw(RecursionError()))
-    assert qcert.check(EXAMPLES / "bell-state-pass.json").status == "unsupported"
+    assert qucert.check(EXAMPLES / "bell-state-pass.json").status == "unsupported"
     monkeypatch.setattr(checker, "verify", lambda *a, **k: (_ for _ in ()).throw(MemoryError()))
-    assert qcert.check(EXAMPLES / "bell-state-pass.json").status == "unsupported"
+    assert qucert.check(EXAMPLES / "bell-state-pass.json").status == "unsupported"
 
 
 def test_larger_instances_within_limits():
@@ -309,9 +309,9 @@ def test_larger_instances_within_limits():
     ghz = circ(n, g("h", 0), *[g("x", q + 1, c=[(q, 1)]) for q in range(n - 1)])
     elements = [[] for _ in range(2**n)]
     elements[0] = elements[-1] = [[0, 1]]
-    assert qcert.check(state(ghz, vector(elements), "pass", qubits=list(range(n)), phase=False)).ok
+    assert qucert.check(state(ghz, vector(elements), "pass", qubits=list(range(n)), phase=False)).ok
     elements[-1] = [[0, -1]]
-    assert qcert.check(state(ghz, vector(elements), "fail", qubits=list(range(n)))).ok
+    assert qucert.check(state(ghz, vector(elements), "fail", qubits=list(range(n)))).ok
     rng = random.Random(11)
     gates = []
     for _ in range(60):
@@ -319,7 +319,7 @@ def test_larger_instances_within_limits():
         gates.append(rng.choice([g("h", q[0]), g("t", q[0]), g("x", q[1], c=[(q[0], 1)]), g("sx", q[0])]))
     inverse = {"h": "h", "t": "tdg", "x": "x", "sx": "sxdg"}
     undo = [dict(gate, g=inverse[gate["g"]]) for gate in reversed(gates)]
-    assert qcert.check(equiv(circ(4, *gates, *undo), circ(4), "pass", EV0, phase=False, atol=[0, 1])).ok
+    assert qucert.check(equiv(circ(4, *gates, *undo), circ(4), "pass", EV0, phase=False, atol=[0, 1])).ok
     assert ATOL[0] > 0
 
 
@@ -385,10 +385,10 @@ def test_charged_work_is_the_formula_of_section_11():
         equiv(circ(2, g("h", 0)), circ(2, g("x", 0)), "fail", {"type": "witness", "x": 0, "y": 1, "s": 0}),
     ]
     for cert in certs:
-        result = qcert.check(cert)
+        result = qucert.check(cert)
         assert result.ok, (result.reason, result.message)
         assert result.report["work"] == spec_work(cert)
-        assert qcert.check(cert, limits=Limits(work_budget=spec_work(cert))).ok
+        assert qucert.check(cert, limits=Limits(work_budget=spec_work(cert))).ok
         assert reason(cert, limits=Limits(work_budget=spec_work(cert) - 1)) == "unsupported:resource_limit"
 
 
@@ -396,19 +396,19 @@ def test_vector_target_long_integers_are_charged():
     """Section 11, V: the long-integer work on a target vector counts toward the budget, before it is done."""
     bell = circ(2, g("h", 0), g("x", 1, c=[(0, 1)]))
     small = state(bell, vector([[[0, 1]], [], [], [[0, 1]]]), "pass", qubits=[0, 1])
-    assert qcert.check(small).report["work"] == spec_work(small) == 192  # single-word coefficients: V = 0
+    assert qucert.check(small).report["work"] == spec_work(small) == 192  # single-word coefficients: V = 0
     c = 2**63 + 1  # 64 bits: L = 2
     scaled = state(bell, vector([[[0, str(c)]], [], [], [[0, str(c)]]]), "pass", qubits=[0, 1])
-    result = qcert.check(scaled)
+    result = qucert.check(scaled)
     assert result.ok and result.report["work"] == spec_work(scaled) == 192 + 4 * 16 * 3
-    assert qcert.check(scaled, limits=Limits(work_budget=384)).ok
+    assert qucert.check(scaled, limits=Limits(work_budget=384)).ok
     assert reason(scaled, limits=Limits(work_budget=383)) == "unsupported:resource_limit"
     below = 2**63 - 1  # 63 bits: L = 1
     same = state(bell, vector([[[0, str(below)]], [], [], [[0, str(below)]]]), "pass", qubits=[0, 1])
-    assert qcert.check(same).report["work"] == 192
+    assert qucert.check(same).report["work"] == 192
     # with ancillas, n is the claim's logical_qubits
     wide = state(circ(3, g("h", 0)), vector([[[0, str(c)]], [[0, str(c)]]]), "pass", qubits=[0], logical=1)
-    assert qcert.check(wide).ok and qcert.check(wide).report["work"] == spec_work(wide) == 2 * 8 * 16 + 2 * 16 * 3
+    assert qucert.check(wide).ok and qucert.check(wide).report["work"] == spec_work(wide) == 2 * 8 * 16 + 2 * 16 * 3
 
 
 def test_a_large_vector_target_is_refused_before_the_work():
@@ -423,7 +423,7 @@ def test_a_large_vector_target_is_refused_before_the_work():
     cert = state(circ(1, g("rz", 0, a=[(1, k)]), g("h", 0)), vector(elements), "fail", qubits=[0],
                  ring_order=4 * 2**k)
     start = time.monotonic()
-    result = qcert.check(cert)
+    result = qucert.check(cert)
     assert (result.status, result.reason) == ("unsupported", "resource_limit")
     assert time.monotonic() - start < 20
     # the charge is the specified one: V = 2 * d^2 * (L^2 - 1) with L = 13285 // 64 + 1
@@ -435,11 +435,11 @@ def test_a_large_vector_target_is_refused_before_the_work():
     elements = [[[j, big] for j in range(d)] for _ in range(2)]  # proportional to (1, 1), like the state
     cert = state(circ(1, g("rz", 0, a=[(1, k)]), g("h", 0)), vector(elements), "pass", qubits=[0],
                  ring_order=4 * 2**k)
-    result = qcert.check(cert)
+    result = qucert.check(cert)
     assert result.ok and result.report["work"] == spec_work(cert) == 3 * 2 * d * 4 + 2 * d * d * (208**2 - 1)
     elements[1][0][1] = "1" + "0" * 3998 + "8"  # no longer proportional, by a relative 1e-3999
     cert = state(circ(1, g("rz", 0, a=[(1, k)]), g("h", 0)), vector(elements), "pass", qubits=[0],
                  ring_order=4 * 2**k, atol=[0, 1])
     assert reason(cert) == "invalid:not_proven"
     cert["claim"]["verdict"] = "fail"
-    assert qcert.check(seal(cert)).ok
+    assert qucert.check(seal(cert)).ok

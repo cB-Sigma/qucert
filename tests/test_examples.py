@@ -2,7 +2,7 @@
 
 import pytest
 
-import qcert
+import qucert
 from helpers import EXAMPLES
 
 VALID = sorted(p.name for p in EXAMPLES.glob("*.json"))
@@ -20,20 +20,20 @@ def test_example_set_is_complete():
 
 @pytest.mark.parametrize("name", VALID)
 def test_valid_examples(name):
-    result = qcert.check(EXAMPLES / name)
+    result = qucert.check(EXAMPLES / name)
     assert (result.status, result.reason) == ("valid", None), result.message
     assert result.ok and result.exit_code == 0
 
 
 @pytest.mark.parametrize("name,reason", sorted(INVALID.items()))
 def test_invalid_examples(name, reason):
-    result = qcert.check(EXAMPLES / "invalid" / name)
+    result = qucert.check(EXAMPLES / "invalid" / name)
     assert (result.status, result.reason) == ("invalid", reason)
     assert result.exit_code == 1
 
 
 def test_report_contents():
-    report = qcert.check(EXAMPLES / "rz-vs-t-float-pass.json").report
+    report = qucert.check(EXAMPLES / "rz-vs-t-float-pass.json").report
     assert report["ring_order"] == 16 and report["scope"] == "float"
     assert report["max_k"] == 10 and report["float_angles"] == 1
     assert report["delta"].startswith("3.06") and report["delta"].endswith("e-17")
@@ -46,11 +46,11 @@ def test_api_accepts_object_bytes_and_path():
     path = EXAMPLES / "bell-state-pass.json"
     import json
 
-    assert qcert.check(str(path)).ok
-    assert qcert.check(path.read_bytes()).ok
-    assert qcert.check(json.loads(path.read_text())).ok
-    assert qcert.check({"x": 1.5}).reason == "malformed"
-    assert qcert.check({"x": float("nan")}).reason == "malformed"
-    assert qcert.check([1, 2]).reason == "malformed"
+    assert qucert.check(str(path)).ok
+    assert qucert.check(path.read_bytes()).ok
+    assert qucert.check(json.loads(path.read_text())).ok
+    assert qucert.check({"x": 1.5}).reason == "malformed"
+    assert qucert.check({"x": float("nan")}).reason == "malformed"
+    assert qucert.check([1, 2]).reason == "malformed"
     with pytest.raises(OSError):
-        qcert.check("/nonexistent/file.json")
+        qucert.check("/nonexistent/file.json")

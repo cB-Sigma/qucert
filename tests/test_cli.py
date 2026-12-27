@@ -6,8 +6,8 @@ import sys
 
 import pytest
 
-from qcert import __version__
-from qcert.cli import main
+from qucert import __version__
+from qucert.cli import main
 from helpers import EXAMPLES
 
 GOOD = str(EXAMPLES / "bell-state-pass.json")
@@ -68,9 +68,9 @@ def test_options(capsys, tmp_path):
 
 def test_stdin_and_module_entry_point():
     data = (EXAMPLES / "ghz-subset-fail.json").read_bytes()
-    done = subprocess.run([sys.executable, "-m", "qcert", "check", "--json", "-"], input=data, capture_output=True)
+    done = subprocess.run([sys.executable, "-m", "qucert", "check", "--json", "-"], input=data, capture_output=True)
     assert done.returncode == 0 and json.loads(done.stdout)["status"] == "valid"
-    done = subprocess.run([sys.executable, "-m", "qcert", "check", "-"], input=b"\xff{", capture_output=True)
+    done = subprocess.run([sys.executable, "-m", "qucert", "check", "-"], input=b"\xff{", capture_output=True)
     assert done.returncode == 1 and b"malformed" in done.stdout
-    done = subprocess.run([sys.executable, "-m", "qcert", "--version"], capture_output=True)
-    assert done.returncode == 0 and done.stdout.strip() == f"qcert {__version__}".encode()
+    done = subprocess.run([sys.executable, "-m", "qucert", "--version"], capture_output=True)
+    assert done.returncode == 0 and done.stdout.strip() == f"qucert {__version__}".encode()

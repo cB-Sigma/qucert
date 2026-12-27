@@ -1,4 +1,4 @@
-"""Command line: qcert check [--json] [--source NAME=PATH] [--max-work N] FILE...
+"""Command line: qucert check [--json] [--source NAME=PATH] [--max-work N] FILE...
 
 Exit codes (spec section 10): 0 valid, 1 invalid, 2 unsupported, 3 the checker
 could not run (unreadable file, bad usage).  With several files the exit code
@@ -32,8 +32,8 @@ def _read(path: str, cap: int) -> bytes:
 
 
 def main(argv: list | None = None) -> int:
-    parser = _Parser(prog="qcert", description="Independent checker for qassert proof certificates.")
-    parser.add_argument("--version", action="version", version=f"qcert {__version__}")
+    parser = _Parser(prog="qucert", description="Independent checker for qassert proof certificates.")
+    parser.add_argument("--version", action="version", version=f"qucert {__version__}")
     commands = parser.add_subparsers(dest="command", required=True)
     cmd = commands.add_parser("check", help="check certificate files")
     cmd.add_argument("files", nargs="+", metavar="FILE", help="certificate file, or - for standard input")
@@ -55,13 +55,13 @@ def main(argv: list | None = None) -> int:
             with open(path, "rb") as handle:
                 sources[name] = handle.read()
     except OSError as exc:
-        print(f"qcert: {exc}", file=sys.stderr)
+        print(f"qucert: {exc}", file=sys.stderr)
         return 3
     for path in args.files:
         try:
             data = _read(path, limits.max_file_bytes)
         except OSError as exc:
-            print(f"qcert: {exc}", file=sys.stderr)
+            print(f"qucert: {exc}", file=sys.stderr)
             worst = 3
             continue
         result = check_bytes(data, sources=sources, limits=limits)

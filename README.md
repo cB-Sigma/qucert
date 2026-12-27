@@ -1,15 +1,17 @@
-# qcert
+# qucert
 
 An independent checker for [qassert](https://github.com/cB-Sigma/qassert)
-proof certificates ([`qcert` format](https://github.com/cB-Sigma/qassert/blob/main/docs/certificates.md),
-version 1.x).
+proof certificates. qucert checks certificates in the qcert format, version 1.x
+(spec: [docs/certificates.md](https://github.com/cB-Sigma/qassert/blob/main/docs/certificates.md)).
+The tool is named qucert; the certificate format, and its `qcert_version` field, keep
+the name qcert.
 
 A certificate is a JSON file holding one or two gate lists and one claim about
 them ("this circuit prepares that state within `atol`", "these two circuits
 implement the same unitary"). qassert writes one with
 [`--certificate PATH`](https://github.com/cB-Sigma/qassert#proof-certificates)
 (`qassert state ... --certificate proof.json`, `qassert equiv ... --certificate proof.json`).
-`qcert` re-verifies the claim with exact integer arithmetic. It was written
+`qucert` re-verifies the claim with exact integer arithmetic. It was written
 from the format specification alone and shares no code with qassert: the
 point is a second implementation of the arithmetic.
 
@@ -19,17 +21,17 @@ point is a second implementation of the arithmetic.
 ## Install
 
 ```console
-$ pip install qcert
+$ pip install qucert
 ```
 
 ## Use
 
 ```console
-$ qcert check bell-state-pass.json
+$ qucert check bell-state-pass.json
 bell-state-pass.json: valid
-$ qcert check --json cert.json          # one JSON report per line
-$ qcert check - < cert.json             # standard input
-$ qcert check --source circuit=bell.qasm cert.json   # also compare a source file's hash and size
+$ qucert check --json cert.json          # one JSON report per line
+$ qucert check - < cert.json             # standard input
+$ qucert check --source circuit=bell.qasm cert.json   # also compare a source file's hash and size
 ```
 
 | exit code | meaning |
@@ -42,9 +44,9 @@ $ qcert check --source circuit=bell.qasm cert.json   # also compare a source fil
 With several files the exit code is the worst one (3, then 1, then 2, then 0).
 
 ```python
-import qcert
+import qucert
 
-result = qcert.check("cert.json")      # a path, bytes, or a parsed JSON object
+result = qucert.check("cert.json")      # a path, bytes, or a parsed JSON object
 result.status      # "valid" | "invalid" | "unsupported"
 result.reason      # reason code, None when valid
 result.report      # scope, ring_order, delta, tau, circuit hashes, ...
@@ -54,7 +56,7 @@ result.report      # scope, ring_order, delta, tau, circuit hashes, ...
 
 The specification (section 1) separates three statements:
 
-| | statement | checked by qcert? |
+| | statement | checked by qucert? |
 |---|---|---|
 | S1 | The claim holds for the gate lists `E` in the certificate. | Yes, by exact arithmetic in `Z[1/2][zeta_N]`. This is the proof. |
 | S2 | Each angle that came from a float is that float read under the stated rule, and the float circuit `F` is within `delta` of `E` in operator norm; with scope `float`, the claim holds for `F` too. | Yes, with rational arithmetic and bounds on pi. |
@@ -64,7 +66,7 @@ So `valid` means: the gate lists *in this file* satisfy (or violate) the
 stated criterion at the stated tolerance; with scope `float`, also when the
 angles are the recorded doubles instead of the exact `pi*m/2^k` values. It
 does **not** mean that those gate lists are a faithful lowering of the source.
-qcert trusts only its own code, Python's integers, its JSON parser and
+qucert trusts only its own code, Python's integers, its JSON parser and
 `hashlib`; no number in the certificate is trusted, and wrong evidence (a
 phase, a witness) makes a certificate `invalid`, never wrongly `valid`.
 
@@ -89,20 +91,20 @@ simulation `n <= 14`, `2^n d <= 2^22` and `2^n d^2 <= 2^26`; per unitary
 (equivalence pass) `n <= 7` and the same with `4^n`; sign precision 2^17 bits;
 total work `W <= 2^32` ring-coefficient operations. `n` is the wire count of
 each simulated circuit (target circuits and witness simulations included),
-`d = ring_order / 2`. `W` is the specification's estimate, which qcert charges
+`d = ring_order / 2`. `W` is the specification's estimate, which qucert charges
 as it goes (each simulation before it runs, the long-integer work on a
 probabilities target or a target vector once it has been read); the report's
 `work` is the amount
 charged, `W` itself for a valid certificate. Raise the budget with
-`--max-work N` or `qcert.Limits(work_budget=N)`, the other limits with
-`qcert.Limits(...)`. Exceeding a limit gives `unsupported`, never a guess.
+`--max-work N` or `qucert.Limits(work_budget=N)`, the other limits with
+`qucert.Limits(...)`. Exceeding a limit gives `unsupported`, never a guess.
 There is no option that skips a check.
 
 An internal error is reported as `unsupported` with reason `internal_error`.
 
 ## Reading of the specification
 
-Where the specification leaves a choice, qcert takes the stricter one:
+Where the specification leaves a choice, qucert takes the stricter one:
 
 - Nesting depth counts containers; the certificate object itself is depth 1.
 - An Integer string is at most 5000 characters including a minus sign.

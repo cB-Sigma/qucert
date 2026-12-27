@@ -7,9 +7,9 @@ import random
 
 import pytest
 
-from qcert import gates
-from qcert.errors import Invalid, Unsupported
-from qcert.gates import Gate, VOCABULARY, gate_matrix, parse_circuit, simulate
+from qucert import gates
+from qucert.errors import Invalid, Unsupported
+from qucert.gates import Gate, VOCABULARY, gate_matrix, parse_circuit, simulate
 
 try:  # optional: only the floating-point cross-checks need it
     import numpy as np

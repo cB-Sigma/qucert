@@ -4,12 +4,12 @@ import math
 
 import pytest
 
-import qcert
+import qucert
 from helpers import cert, circ, equiv, f64, g, rat, seal, state, vector
 
 
 def status(c, **kwargs):
-    result = qcert.check(c, **kwargs)
+    result = qucert.check(c, **kwargs)
     return result.status if result.ok else f"{result.status}:{result.reason}"
 
 
@@ -383,7 +383,7 @@ def test_float_scope_threshold():
     assert status(equiv(a, b, "pass", ev, scope="float", atol=rat(0), **kw)) == "invalid:not_proven"
     assert status(equiv(a, b, "pass", ev, scope="float", atol=rat("3/100000000000000000"), **kw)) == "invalid:not_proven"
     assert status(equiv(a, b, "pass", ev, scope="float", atol=rat("4/100000000000000000"), **kw)) == "valid"
-    result = qcert.check(equiv(a, b, "pass", ev, scope="float", **kw))
+    result = qucert.check(equiv(a, b, "pass", ev, scope="float", **kw))
     assert result.report["float_angles"] == 1 and result.report["delta"].startswith("3.06")
     # fail claims use atol + delta
     x = circ(1, g("x", 0))
@@ -392,7 +392,7 @@ def test_float_scope_threshold():
     # state: delta_circuit + 2 delta_target
     target = {"kind": "circuit", "circuit": "target", "logical_qubits": 1}
     s = state(a, target, "pass", qubits=[0], target_circuit=circ(1, g("rz", 0, a=[PI4])), scope="float", **kw)
-    result = qcert.check(s)
+    result = qucert.check(s)
     assert result.ok and result.report["delta"].startswith("9.18")  # 3 * 3.06e-17
     s = state(a, target, "pass", qubits=[0], target_circuit=circ(1, g("rz", 0, a=[PI4])), scope="float",
               atol=rat("9/100000000000000000"), **kw)
