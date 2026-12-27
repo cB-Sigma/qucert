@@ -92,3 +92,80 @@ def vector(elements, exponent=0) -> dict:
 
 def load(name: str) -> dict:
     return json.loads((EXAMPLES / name).read_text())
+
+
+# -- version 1.1 -----------------------------------------------------------------
+
+EXAMPLES11 = EXAMPLES / "v1.1"
+
+
+def rad(x, with_f=True) -> dict:
+    """An angle in radians (16.3): the double x as the rational it is."""
+    angle = {"rad": rat(Fraction(x))}
+    if with_f and isinstance(x, float):
+        angle["f"] = f64(x)
+    return angle
+
+
+def g11(name, *q, c=None, a=None) -> dict:
+    """Like g, but angles may be {"rad": ...} objects."""
+    gate = {"g": name, "q": list(q)}
+    if c:
+        gate["c"] = [list(item) for item in c]
+    if a:
+        gate["a"] = [item if isinstance(item, dict) else list(item) for item in a]
+    return gate
+
+
+def features(cert: dict) -> list:
+    used = set()
+    for circuit in cert["circuits"].values():
+        if circuit["num_qubits"] > 64:
+            used.add("wide")
+        if "text" in circuit.get("source", {}):
+            used.add("source-text")
+        if any(isinstance(angle, dict) for gate in circuit["gates"] for angle in gate.get("a", [])):
+            used.add("rational-angles")
+    return sorted(used)
+
+
+HALF_ANGLE = {"rz": [0], "rx": [0], "ry": [0], "rzz": [0], "r": [0], "u": [0]}
+
+
+def derived_ring_order(cert: dict) -> int:
+    """Section 6, computed here independently: max(8, 2^(k+1) full, 2^(k+2) half) over angles with m != 0."""
+    order = 8
+    for circuit in cert["circuits"].values():
+        for gate in circuit["gates"]:
+            for i, angle in enumerate(gate.get("a", [])):
+                if (isinstance(angle, list) and len(angle) >= 2 and all(type(v) is int for v in angle[:2])
+                        and angle[0] != 0 and 0 <= angle[1] <= 24):
+                    order = max(order, 2 ** (angle[1] + (2 if i in HALF_ANGLE.get(gate["g"], []) else 1)))
+    return order
+
+
+def v11(cert: dict, requires=None) -> dict:
+    """Turn a certificate into a 1.1 file: version, `requires` (derived unless given), ring order, hashes."""
+    cert["qucert_version"] = "1.1"
+    cert["ring_order"] = derived_ring_order(cert)
+    cert["requires"] = features(cert) if requires is None else requires
+    return seal(cert)
+
+
+def equiv11(a, b, verdict, evidence, **kw) -> dict:
+    return v11(equiv(a, b, verdict, evidence, **kw))
+
+
+def state11(circuit, target, verdict, evidence, **kw) -> dict:
+    cert = state(circuit, target, verdict, **kw)
+    cert["evidence"] = evidence
+    return v11(cert)
+
+
+def source(text: str) -> dict:
+    data = text.encode("utf-8")
+    return {"format": "qasm2-flat", "sha256": hashlib.sha256(data).hexdigest(), "size": len(data), "text": text}
+
+
+def load11(name: str) -> dict:
+    return json.loads((EXAMPLES11 / name).read_text())

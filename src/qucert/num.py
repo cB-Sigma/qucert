@@ -1,4 +1,5 @@
-"""Number encodings (spec section 3) and the angle rule (spec section 5).
+"""Number encodings (spec section 3), the angle rule (spec section 5) and the
+reading of a double as an angle (spec section 16.3).
 
 Everything here is integer / rational arithmetic.  No float is ever created.
 """
@@ -106,6 +107,14 @@ def angle(value, what: str) -> tuple[int, int, tuple[Fraction, int] | None]:
     return m, k, f
 
 
+def _tolerance(e: int, is_gphase: bool) -> Fraction:
+    """Section 5, step 3: tol = 8 ulp(|X|) = 8 * 2^(max(e, 1) - 1075); for gphase, 8 ulp(max(|X|, 2 pi))."""
+    ulp_exponent = max(e, 1)
+    if is_gphase:
+        ulp_exponent = max(ulp_exponent, _TWO_PI_EXPONENT)
+    return 8 * Fraction(2) ** (ulp_exponent - 1075)
+
+
 def angle_shift(m: int, k: int, f: tuple[Fraction, int], max_k: int, is_gphase: bool) -> Fraction:
     """Section 5: verify the reading of the double f as pi*m/2^k; return its shift.
 
@@ -118,11 +127,7 @@ def angle_shift(m: int, k: int, f: tuple[Fraction, int], max_k: int, is_gphase: 
         if m != 0:
             raise Invalid("angle_rule", "the double 0 read as a non-zero angle")
         return Fraction(0)
-    # Step 3.  ulp(|X|) = 2^(max(e, 1) - 1075); for gphase, ulp(max(|X|, 2 pi)).
-    ulp_exponent = max(e, 1)
-    if is_gphase:
-        ulp_exponent = max(ulp_exponent, _TWO_PI_EXPONENT)
-    tol = 8 * Fraction(2) ** (ulp_exponent - 1075)
+    tol = _tolerance(e, is_gphase)  # step 3
     if PI_LO / 2**max_k < 2**20 * tol:
         raise Invalid("angle_rule", "angle too large for the grid")
     grid = Fraction(m, 2**k)
@@ -132,6 +137,33 @@ def angle_shift(m: int, k: int, f: tuple[Fraction, int], max_k: int, is_gphase: 
     if m == 0 and not is_gphase:
         raise Invalid("angle_rule", "a non-zero rotation angle read as 0")
     return shift
+
+
+def encode_integer(v: int):
+    """Section 3 Integer as a JSON value: a number below 2^53 in magnitude, else a decimal string."""
+    return v if abs(v) < _BIG else str(v)
+
+
+def read_double(f: str, max_k: int, is_gphase: bool):
+    """Section 16.3, 'Reading a double': the JSON angle that the double with bit pattern `f` is read as
+    under max_k, or None when the double is outside the format (|X| >= 2^32)."""
+    x, e = float64(f, "double")
+    if x == 0:  # rule 1, either sign of zero
+        return [0, 0, f]
+    tol = _tolerance(e, is_gphase)
+    if PI_LO / 2**max_k >= 2**20 * tol:  # rule 2
+        m, k = (x * 2**max_k / PI_LO + Fraction(1, 2)).__floor__(), max_k
+        while k > 0 and m % 2 == 0:
+            m, k = m // 2, k - 1
+        if m == 0:
+            k = 0
+        grid = Fraction(m, 2**k)
+        shift = max(abs(x - PI_LO * grid), abs(x - PI_HI * grid))
+        if shift <= tol and (m != 0 or is_gphase):
+            return [encode_integer(m), k, f]
+    if abs(x) >= 2**32:  # rule 3
+        return None
+    return {"rad": [encode_integer(x.numerator), encode_integer(x.denominator)], "f": f}
 
 
 def approx(q: Fraction, digits: int = 6) -> str:

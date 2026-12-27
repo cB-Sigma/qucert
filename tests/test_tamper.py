@@ -41,8 +41,8 @@ def mutations(leaf):
     if isinstance(leaf, bool):
         return [not leaf, int(leaf), None]
     if isinstance(leaf, int):
-        return [leaf + 1, leaf - 1, -leaf - 1, str(leaf), True, None, [leaf], 2**52]
-    return [leaf + "x", leaf[:-1], leaf.upper() + "A", "", 0, None, [leaf], {"v": leaf}]
+        return [new for new in (leaf + 1, leaf - 1, -leaf - 1, str(leaf), True, None, [leaf], 2**52) if new != leaf]
+    return [new for new in (leaf + "x", leaf[:-1], leaf.upper() + "A", "", 0, None, [leaf], {"v": leaf}) if new != leaf]
 
 
 def variants(cert):
@@ -136,7 +136,8 @@ def test_specific_tampering():
     assert changed(lambda c: c["angle_rule"].update(max_k=25)).reason == "malformed"
     assert changed(lambda c: c["angle_rule"].update(name="ulp4")).reason == "angle_rule_name"
     assert changed(lambda c: c["angle_rule"].update(mode=1)).reason == "unknown_member"
-    assert changed(lambda c: c.update(qucert_version="1.7")).ok  # any 1.x is processed
+    assert changed(lambda c: c.update(qucert_version="1.7")).reason == "malformed"  # 16.1: requires is missing
+    assert changed(lambda c: c.update(qucert_version="1.7", requires=[])).ok  # any 1.x is processed
     assert changed(lambda c: c.update(qucert_version="2.0")).reason == "version"
     assert changed(lambda c: c.update(qucert_version="0.9")).reason == "version"
     for bad in ("1", "1.0.0", "01.0", "1.00", " 1.0", "1.x", 1, None):

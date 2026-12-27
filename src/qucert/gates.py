@@ -1,5 +1,6 @@
 """Circuits: parsing, the gate vocabulary qucert-gates-1, exact simulation
-(spec sections 4 and 6)."""
+(spec sections 4 and 6; angles in radians, wide circuits and the source text member of sections 16
+and 22 when the file is a 1.1 file)."""
 
 from __future__ import annotations
 
@@ -7,7 +8,7 @@ from dataclasses import dataclass
 from fractions import Fraction
 
 from .errors import Unsupported, malformed
-from .num import angle, angle_shift, sha256_string, small_int
+from .num import angle, angle_shift, float64, rational, sha256_string, small_int
 from .ring import sp_add, sp_mul, sp_neg, vmono, zeta
 
 FULL, HALF = "full", "half"
@@ -31,8 +32,16 @@ class Gate:
     targets: tuple  # qubit of matrix index bit j
     cmask: int  # control qubits as a bit mask
     cval: int  # required values of the control bits
-    angles: tuple  # ((m, k), ...)
-    floats: tuple  # per angle: (Fraction value, biased exponent) or None
+    angles: tuple  # ((m, k), ...); (0, 0) stands in for an angle in radians
+    floats: tuple  # per angle [m, k, f]: (Fraction value, biased exponent), else None
+    rads: tuple = ()  # 1.1: per angle, the Fraction r of {"rad": r} or None; () when there is none
+
+    def pair(self, i: int) -> tuple[Fraction, Fraction]:
+        """Section 16.3: angle i as (r, d), the real number r + pi*d."""
+        if self.rads and self.rads[i] is not None:
+            return self.rads[i], Fraction(0)
+        m, k = self.angles[i]
+        return Fraction(0), Fraction(m, 2**k)
 
 
 @dataclass(frozen=True, slots=True)
@@ -41,6 +50,7 @@ class Circuit:
     gates: tuple
     sha256: str
     source: dict | None
+    has_rad: bool = False  # 1.1: some angle is {"rad": ...}
 
 
 def check_members(obj, what: str, required: tuple, optional: tuple = ()) -> None:
@@ -55,7 +65,21 @@ def check_members(obj, what: str, required: tuple, optional: tuple = ()) -> None
             raise malformed(f"{what}: missing member {key!r}")
 
 
-def _parse_gate(obj, n: int, what: str) -> Gate:
+def _rad_angle(value, what: str) -> Fraction:
+    """Section 16.3: {"rad": Rational r, "f": optional Float64 whose value is r exactly}, with |r| < 2^32
+    and the denominator of r a power of two, at most 2^1100."""
+    check_members(value, what, ("rad",), ("f",))
+    r = rational(value["rad"], f"{what}.rad")
+    if abs(r) >= 2**32:
+        raise malformed(f"{what}: |rad| must be below 2^32")
+    if r.denominator & (r.denominator - 1) or r.denominator > 2**1100:
+        raise malformed(f"{what}: the denominator of rad must be a power of two, at most 2^1100")
+    if "f" in value and float64(value["f"], f"{what}.f")[0] != r:
+        raise malformed(f"{what}: f is not the double with value rad")
+    return r
+
+
+def _parse_gate(obj, n: int, what: str, v11: bool = False) -> Gate:
     check_members(obj, what, ("g", "q"), ("c", "a"))
     name = obj["g"]
     if not isinstance(name, str):
@@ -92,7 +116,11 @@ def _parse_gate(obj, n: int, what: str) -> Gate:
         raw = obj.get("a")
         if not isinstance(raw, list) or len(raw) != len(kinds):
             raise malformed(f"{what}: {name} takes {len(kinds)} angle(s)")
-        parsed = [angle(v, f"{what} angle") for v in raw]
+        rads = tuple(_rad_angle(v, f"{what} angle") if v11 and isinstance(v, dict) else None for v in raw)
+        parsed = [angle(v, f"{what} angle") if r is None else (0, 0, None) for v, r in zip(raw, rads)]
+        if any(r is not None for r in rads):
+            return Gate(name, targets, cmask, cval, tuple((m, k) for m, k, _ in parsed),
+                        tuple(f for _, _, f in parsed), rads)  # fmt: skip
     else:
         if "a" in obj:
             raise malformed(f"{what}: {name} takes no angle; a must be absent")
@@ -101,10 +129,14 @@ def _parse_gate(obj, n: int, what: str) -> Gate:
                 tuple((m, k) for m, k, _ in parsed), tuple(f for _, _, f in parsed))  # fmt: skip
 
 
-def parse_circuit(obj, what: str, max_gates: int) -> Circuit:
-    """Section 4.  `obj` is already known to be an object with a verified hash."""
+MAX_QUBITS, MAX_WIDE_QUBITS = 64, 16384  # sections 4 and 16.4
+
+
+def parse_circuit(obj, what: str, max_gates: int, v11: bool = False) -> Circuit:
+    """Section 4.  `obj` is already known to be an object with a verified hash.  With `v11` (a 1.1
+    file): up to 16384 wires (16.4), angles in radians (16.3), a source with a `text` (22)."""
     check_members(obj, what, ("num_qubits", "gates", "sha256"), ("source",))
-    n = small_int(obj["num_qubits"], 0, 64, f"{what}.num_qubits")
+    n = small_int(obj["num_qubits"], 0, MAX_WIDE_QUBITS if v11 else MAX_QUBITS, f"{what}.num_qubits")
     raw = obj["gates"]
     if not isinstance(raw, list):
         raise malformed(f"{what}.gates must be a list")
@@ -112,14 +144,16 @@ def parse_circuit(obj, what: str, max_gates: int) -> Circuit:
         raise Unsupported("resource_limit", f"{what}: more than {max_gates} gates")
     source = obj.get("source")
     if "source" in obj:
-        check_members(source, f"{what}.source", ("format", "sha256", "size"), ("name",))
+        check_members(source, f"{what}.source", ("format", "sha256", "size"), ("name", "text") if v11 else ("name",))
         sha256_string(source["sha256"], f"{what}.source.sha256")
         small_int(source["size"], 0, 2**53, f"{what}.source.size")
-        for key in ("format", "name"):
+        for key in ("format", "name", "text"):
             if key in source and not isinstance(source[key], str):
                 raise malformed(f"{what}.source.{key} must be a string")
-    gates = tuple(_parse_gate(g, n, f"{what}.gates[{i}]") for i, g in enumerate(raw))
-    return Circuit(n, gates, obj["sha256"], source)
+        if "text" in source and source["format"] != "qasm2-flat":  # section 22
+            raise malformed(f"{what}.source: a text needs format 'qasm2-flat'")
+    gates = tuple(_parse_gate(g, n, f"{what}.gates[{i}]", v11) for i, g in enumerate(raw))
+    return Circuit(n, gates, obj["sha256"], source, any(g.rads for g in gates))
 
 
 def shift_bound(circuit: Circuit, max_k: int) -> tuple[Fraction, int]:

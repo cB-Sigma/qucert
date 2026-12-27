@@ -20,14 +20,15 @@ class CheckFailure(Exception):
 
 
 class Invalid(CheckFailure):
-    """Section 10: malformed, hash_mismatch, source_mismatch, angle_rule, ring_order, not_proven."""
+    """Sections 10 and 17: malformed, hash_mismatch, source_mismatch, angle_rule, ring_order, not_proven,
+    gate_set, symbol_relation, source_profile."""
 
     status = INVALID
 
 
 class Unsupported(CheckFailure):
     """Section 10: version, unknown_member, unknown_gate, claim_type, evidence_type,
-    target_kind, angle_rule_name, resource_limit (and internal_error, see README)."""
+    target_kind, angle_rule_name, resource_limit, feature, undecided (and internal_error, see README)."""
 
     status = UNSUPPORTED
 
@@ -47,6 +48,13 @@ class Limits:
     max_coefficients: int = 2**22  # 2^n d (state), 4^n d (unitary)
     max_ring_work: int = 2**26  # 2^n d^2 (state), 4^n d^2 (unitary)
     work_budget: int = 2**32  # W: ring-coefficient operations over the whole check
+    # Section 23 (evidence of version 1.1).
+    max_precision: int = 384  # interval: p
+    max_interval_state_qubits: int = 16
+    max_interval_unitary_qubits: int = 8
+    max_symbolic_qubits: int = 7
+    max_symbols: int = 8
+    max_grid_points: int = 4096
 
 
 @dataclass(frozen=True)

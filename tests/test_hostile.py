@@ -15,9 +15,10 @@ from helpers import ATOL, EXAMPLES, circ, equiv, g, load, rat, seal, state, vect
 FILES = sorted(EXAMPLES.rglob("*.json"))
 ALLOWED = {
     "valid": {None},
-    "invalid": {"malformed", "hash_mismatch", "source_mismatch", "angle_rule", "ring_order", "not_proven"},
+    "invalid": {"malformed", "hash_mismatch", "source_mismatch", "angle_rule", "ring_order", "not_proven",
+                "gate_set", "symbol_relation", "source_profile"},
     "unsupported": {"version", "unknown_member", "unknown_gate", "claim_type", "evidence_type", "target_kind",
-                    "angle_rule_name", "resource_limit"},
+                    "angle_rule_name", "resource_limit", "feature", "undecided"},
 }  # fmt: skip
 
 
@@ -52,7 +53,10 @@ def test_fuzz_bytes(path):
 
 
 JUNK = [None, True, False, 0, 1, -1, 2**53 - 1, "", "a", "state", "pass", "1.0", "x", [], {}, [[]], [0, 1], [1, 2],
-        {"type": "state"}, {"kind": "vector"}, "9" * 30, "3fe921fb54442d18", [[0, 1]], {"a": 1}]  # fmt: skip
+        {"type": "state"}, {"kind": "vector"}, "9" * 30, "3fe921fb54442d18", [[0, 1]], {"a": 1},
+        "1.1", {"rad": [1, 3]}, {"rad": [1, 2], "f": "3fe0000000000000"}, ["wide"], 64, 128, 16384, {"type": "interval"},
+        {"type": "phase-polynomial"}, {"type": "stabilizer-tableau"}, "OPENQASM 2.0;\nqreg q[1];\nh q;\n", [1, 1],
+        {"x": 0, "y": 1}, {"x": 0, "y": 1, "s": 0}, "h", "rz", "u"]  # fmt: skip
 
 
 def random_json(rng, depth=0):
@@ -61,7 +65,8 @@ def random_json(rng, depth=0):
     if rng.random() < 0.5:
         return [random_json(rng, depth + 1) for _ in range(rng.randrange(4))]
     keys = ["type", "kind", "g", "q", "c", "a", "num_qubits", "gates", "sha256", "claim", "evidence", "circuits",
-            "qucert_version", "angle_rule", "ring_order", "exponent", "elements", "power", "x", "y", "s"]
+            "qucert_version", "angle_rule", "ring_order", "exponent", "elements", "power", "x", "y", "s",
+            "requires", "rad", "f", "text", "source", "precision", "phase", "witness", "symbols", "coefficients"]
     return {rng.choice(keys): random_json(rng, depth + 1) for _ in range(rng.randrange(5))}
 
 
@@ -443,3 +448,84 @@ def test_a_large_vector_target_is_refused_before_the_work():
     assert reason(cert) == "invalid:not_proven"
     cert["claim"]["verdict"] = "fail"
     assert qucert.check(seal(cert)).ok
+
+
+# -- version 1.1 (section 23) -------------------------------------------------------------
+
+
+def _pq(denominators):
+    """Pq of section 23, computed here from its definition."""
+    common, total = 1, 0
+    for b in denominators:
+        total += (common.bit_length() + b.bit_length()) // 64 + 1
+        common = math.lcm(common, b)
+    return total + 2 * len(denominators) * (common.bit_length() // 64 + 1), common
+
+
+def test_probabilities_work_of_section_23():
+    from helpers import integer, state11
+
+    primes = [2**127 - 1, 2**89 - 1, 2**61 - 1, 3]
+    entries, rest = [], Fraction(1)
+    for x, p in enumerate(primes):
+        entries.append([x, [1, integer(p)]])
+        rest -= Fraction(1, p)
+    entries.append([4, rat(rest)])
+    target = {"kind": "probabilities", "entries": entries}
+    pq, common = _pq([Fraction(int(e[1][0]), int(e[1][1])).denominator for e in entries])
+    words = common.bit_length() // 64 + 1
+    assert words == 5
+    # stabilizer-tableau: B(g, n_w) + sel * 4 n_w L(2 n_w) + Pq
+    cert = state11(circ(3, g("h", 0)), target, "fail", {"type": "stabilizer-tableau"}, qubits=[0, 1, 2])
+    result = qucert.check(cert)
+    assert result.ok and result.report["work"] == (16 * 1 + 4 * 3) * 1 + 3 * 5 * 4 * 3 * 1 + pq
+    assert qucert.check(cert, limits=Limits(work_budget=result.report["work"])).ok
+    refused = qucert.check(cert, limits=Limits(work_budget=result.report["work"] - 1))
+    assert (refused.status, refused.reason) == ("unsupported", "resource_limit")
+    # interval: I(circuit) + Pq + 2^k L(bits(D))
+    cert = state11(circ(3, g("h", 0)), target, "fail", {"type": "interval", "precision": 64}, qubits=[0, 1, 2])
+    result = qucert.check(cert)
+    assert result.ok and result.report["work"] == (1 + 1) * 8 * 8 * 4 + pq + 8 * words
+    assert qucert.check(cert, limits=Limits(work_budget=result.report["work"])).ok
+    refused = qucert.check(cert, limits=Limits(work_budget=result.report["work"] - 1))
+    assert (refused.status, refused.reason) == ("unsupported", "resource_limit")
+
+
+def test_hostile_probabilities_with_1_1_evidence_are_refused_by_the_budget():
+    """Distinct huge prime-like denominators: the common denominator grows with every entry; the work
+    Pq is charged while reading, so a small budget stops the check before the arithmetic."""
+    import time
+
+    from helpers import integer, state11
+
+    base = 10**4000
+    entries = [[x, [1, integer(base + 2 * x + 1)]] for x in range(400)]
+    target = {"kind": "probabilities", "entries": entries}
+    for evidence, n in (({"type": "stabilizer-tableau"}, 600), ({"type": "interval", "precision": 64}, 9)):
+        cert = state11(circ(n), target, "pass", evidence, qubits=list(range(9)))
+        start = time.perf_counter()
+        result = qucert.check(cert, limits=Limits(work_budget=10**5))
+        assert (result.status, result.reason) == ("unsupported", "resource_limit"), evidence
+        assert time.perf_counter() - start < 20
+
+
+def test_limits_of_section_23_are_the_defaults():
+    limits = Limits()
+    assert (limits.max_precision, limits.max_interval_state_qubits, limits.max_interval_unitary_qubits) == (384, 16, 8)
+    assert (limits.max_symbolic_qubits, limits.max_symbols, limits.max_grid_points) == (7, 8, 4096)
+
+
+def test_internal_errors_in_1_1_evidence_become_unsupported(monkeypatch):
+    from qucert import fixed, phasepoly, tableau
+    from helpers import equiv11
+
+    def boom(*args, **kwargs):
+        raise ZeroDivisionError("boom")
+
+    a = circ(1, g("s", 0))
+    for module, name, evidence in ((tableau.Tableau, "apply", {"type": "stabilizer-tableau"}), (phasepoly.Form, "_gate", {"type": "phase-polynomial"}),
+                                   (fixed, "_apply", {"type": "interval", "precision": 64})):  # fmt: skip
+        with monkeypatch.context() as patch:
+            patch.setattr(module, name, boom)
+            result = qucert.check(equiv11(a, a, "pass", evidence, phase=evidence["type"] == "stabilizer-tableau"))
+            assert (result.status, result.reason) == ("unsupported", "internal_error"), evidence
