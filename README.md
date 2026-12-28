@@ -192,7 +192,11 @@ grouped by their smallest spider, so at most the sums of one spider's sets
 are held at a time. A step at the limit takes about half a second
 (`8` gadgets with the phase `pi/4` on the same 146 spiders, `T = 4150488`,
 is accepted in 0.4 s; 4 gadgets with `pi/2` on 1447 spiders, `T = 4190512`,
-in 0.4 s); the examples of section 44 take 0.3 to 3 ms each.
+in 0.4 s); the examples of section 44 take 0.3 to 3 ms each. Memory at the
+limit is the transient that section 42 states (0.25 to 0.45 GB): when the
+sets of a step all have the same smallest spider they are held at once, and
+a gadget on 22 spiders with a difference `pi / 2^29` (`T = 2^22 - 1`) takes
+0.39 GB and 7 s while (B) is tested, nothing after the step.
 
 An internal error is reported as `unsupported` with reason `internal_error`.
 
@@ -357,14 +361,17 @@ How 1.2 is tested (`tests/test_zx*.py`, standard library only):
 
 ### 1.3
 
-Part IV (sections 39 to 45: the feature `zx-pp` and the rule `pp`) was
+Part IV (sections 39 to 46: the feature `zx-pp` and the rule `pp`) was
 implemented from its text alone, without reading qassert's implementation;
 the examples of `docs/examples/v1.3` were used afterwards, as black-box test
 vectors (`tests/data/examples/v1.3`), and every one gives its documented
 result (and, for the valid ones, the documented steps and `W`). Section 41
 settles most points of detail in its own table; qucert follows each. Where
 the text still left a choice, qucert took the reading below; each rejects
-whatever the other reading rejects.
+whatever the other reading rejects. Section 46 of the specification
+("Clarifications within 1.3") has since settled the one of them on which
+qucert and qassert's reference checker gave different results, reading 5,
+as qucert reads it; nothing in qucert's behaviour changed.
 
 | # | point | sections | qucert's reading | why |
 |---|---|---|---|---|
@@ -372,7 +379,7 @@ whatever the other reading rejects.
 | 2 | when `zx-pp` is *used* | 39.1, 41 | only in a file of minor version 3 or higher, when `evidence` is an object, its `type` the string `zx-rewrite`, its `steps` an array, and some element of it a non-empty array whose first element is the string `pp`, whatever else the step is (`["pp"]`, `["pp", 5]` count). A step whose first element is `["pp"]` or `"PP"` does not | 39.1 defines it on the JSON value; a minor-2 file "does not use the feature, which its version does not have" |
 | 3 | `zx-pp` in `requires` of a file of minor version 1 or 2 | 16.1, 39.1 | `unsupported` (`feature`) in step 3 of 16.1, also when the list is malformed otherwise or the file has no `pp` step; in a 1.0 file `requires` itself is `unsupported` (`unknown_member`) | 39.1 |
 | 4 | the order of the tests inside one entry | 40.1, 41 | `g`, then `k`, then `m` (the range of `m` depends on `k`), then lowest terms; strict ascent once all entries are read. Every failure is `malformed`, so only the message depends on the order | 41 makes all of it `malformed` in point 2 |
-| 5 | an integer of `2^53` or more as `g` (or anywhere) | 3, 11, 41 | refused by the JSON parser already (section 3: a JSON number is below `2^53`), so `malformed` before the version is read, and the report has no `work`. 41 names it among the failures of point 2; the status and code are the same | the limit of section 3 applies to every JSON number; nothing of part IV can relax it |
+| 5 | a JSON number that breaks the rule of section 2 (an integer of `2^53` or more, or a number with a fraction or an exponent such as `1.0`), as `g` or anywhere, `context` included | 2, 3, 10, 16.1, 41, 46 | refused when the file is read, by the JSON parser: `malformed` before the version, the member names, `requires` and the rule names are looked at, and the report has no `work`. So a file with such a number *and* another major version, an unknown member, an unknown feature or an unknown rule is `invalid` (`malformed`), never `unsupported`. qucert has done this since 0.1.0, for files of every version. **Settled** by 16.1 ("Reading the file comes before the order"), 41 and 46 as a MUST; the first text of 41 named a `g` of `2^53` or more among the failures of point 2, where qassert's reference checker met it, after the unknown rules | the rule of section 2 is for every JSON number of the file and is part of reading it ("parse" in section 10); nothing of a later part can relax it, and part I has no MUST that puts the version first |
 | 6 | `sum_i deg(h_i)` in the work | 40.4 | over *all* entries, also those with `delta_i = 0` (which have no terms) | the formula sums over every `i`; the example `invalid/pp-not-constant.json` agrees (`W = 66`, with the degree of the hub of the entry whose difference is 0) |
 | 7 | the limit on `T` | 40.4, 42 | inclusive (`T = 2^22` is allowed, `2^22 + 1` is not); `T` is a partial sum when it is over the limit (the sum stops); a refused step reports the work before it and its index (`failed_step`) | "`T <= 2^22`"; 41 on the reported work; 33 asks for the index for `resource_limit` |
 | 8 | raising the limit on `T` | 34, 42 | `Limits.max_zx_pp_terms`, default `2^22`; like the other limits it can be raised, never lowered below the specified value by default | 34 allows options that raise limits; the MUSTs of 42 hold for the defaults |
@@ -390,11 +397,17 @@ vertices and missing numbers), qucert accepts a step exactly when the
 restated (A) holds and the phase polynomial is the same function of the
 bits *by brute force over every assignment*, and then the tensor of the
 diagram (`tests/zxeval.py`) is the same before and after with the factor 1.
-Two remarks on the text, neither of which affects a result:
+Section 46 records two more things about condition (A) that qucert's tests
+confirm (`tests/test_zx_pp.py`): the clause that no two hubs are joined is
+necessary (two spiders that are each other's hub pass (B) vacuously, and
+re-phasing both from 0 to `pi/4` changes the number they are from `sqrt(2)`
+to `1.707 + 0.293i`), and the clause that two entries have different hubs
+is implied by (B) for a step that changes a phase, and kept. Two remarks on
+the text, neither of which affects a result:
 
-- 42 says that the entries of a step that passes (A) are at most as many as
+- 42 said that the entries of a step that passes (A) are at most as many as
   the diagram has spiders; by 40.5 the `2j` leaves and hubs are distinct,
-  so they are at most half as many.
+  so they are at most half as many. The text now says so (46).
 - The JSON schema of 1.3 does not express that `zx-pp` needs minor version
   3 and a `pp` step, or the lowest terms and the ascent of the entries
   (a schema cannot); the text does, and qucert follows the text.
@@ -416,6 +429,12 @@ How 1.3 is tested (`tests/test_zx_pp.py`, `tests/zxpp.py`):
 - every malformed form of a step and of an entry (`k = 30`, `m = 2^(k+1)`,
   even `m`, booleans and strings, three or four elements, unsorted,
   repeated leaves) is `malformed` before the replay;
+- the number rule is decided when the file is read (46): `2^53` or `1.0`
+  in an entry or in `context`, together with another major version, an
+  unknown member, an unknown feature, `zx-pp` in a 1.2 file, an unknown
+  rule or an unknown member of `evidence`, is `malformed` without a `work`
+  in the report, for the value in memory and for the bytes of the file;
+  with `2^53 - 1` instead, each file gets the answer of its other fault;
 - the version and feature matrix (1.0 to 1.4 files, with and without
   `zx-pp`, with and without a `pp` step), the detection of the feature on
   the JSON shape, and the 1.2 examples unchanged;

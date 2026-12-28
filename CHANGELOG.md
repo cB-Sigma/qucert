@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.3.0 (unreleased)
+## 0.3.0 (2026-12-28)
 
 - Check qucert format 1.3 (part IV of the specification, sections 39 to 42):
   the rule `pp` of evidence `zx-rewrite`, *phase-polynomial rewriting*. One
@@ -18,8 +18,19 @@
   one `pp` step, computed in closed form before any set is formed and tested
   before the step is charged; the work of a `pp` step is
   `1 + sum_i deg(h_i) + T` under the same `work_budget`.
+- The clarifications within 1.3 (section 46 of the specification) need no
+  change in qucert. The one point on which qucert and qassert's reference
+  checker gave different results is settled as qucert has read it since
+  0.1.0: a JSON number that breaks the rule of section 2 (an integer of
+  `2^53` or more, a number with a fraction or an exponent) makes the file
+  `invalid` (`malformed`) when it is read, before the version, an unknown
+  member, an unknown feature or an unknown rule is looked at, and the report
+  of such a file has no `work`. New tests for exactly that
+  (`tests/test_zx_pp.py`), and the new example
+  `v1.3/invalid/number-and-unknown-rule.json`.
 - README: the readings of part IV ("Reading of the specification", 1.3),
-  the limits and timings of `pp`.
+  with reading 5 (the number rule) marked as settled by sections 16.1, 41
+  and 46; the limits and timings of `pp`.
 - Behaviour on 1.0, 1.1 and 1.2 files is unchanged.
 
 ## 0.2.0 (2026-12-27)

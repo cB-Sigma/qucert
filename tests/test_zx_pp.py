@@ -7,6 +7,7 @@ map of the diagram, evaluated as a tensor by the tests' own evaluator (zxeval.py
 before and after the step with the factor 1."""
 
 import copy
+import json
 import random
 import time
 import tracemalloc
@@ -40,6 +41,7 @@ REJECTS = {
     "invalid/pp-two-hubs-joined.json": ("invalid:rewrite_step", 5), "invalid/pp-unsorted.json": ("invalid:malformed", None),
     "invalid/pp-not-lowest-terms.json": ("invalid:malformed", None), "invalid/pp-phase-out-of-range.json": ("invalid:malformed", None),
     "invalid/pp-missing-feature.json": ("invalid:malformed", None), "invalid/pp-feature-without-step.json": ("invalid:malformed", None),
+    "invalid/number-and-unknown-rule.json": ("invalid:malformed", None),
     "unsupported/pp-in-version-1.2.json": ("unsupported:rewrite_rule", None),
     "unsupported/pp-feature-in-version-1.2.json": ("unsupported:feature", None),
     "unsupported/unknown-rule.json": ("unsupported:rewrite_rule", None),
@@ -101,6 +103,53 @@ def test_rejected_examples(name):
     expect, failed = REJECTS[name]
     assert status(EXAMPLES13 / name) == documented(name) == expect
     assert qucert.check(EXAMPLES13 / name).report.get("failed_step") == failed
+
+
+def test_number_rule_is_decided_when_the_file_is_read():
+    """16.1, 41 and 46: a JSON number that is not an integer below 2^53 in magnitude makes the file
+    malformed when it is read, before the version, an unknown member, an unknown feature or an unknown
+    rule is looked at, and the report has no work.  (The example invalid/number-and-unknown-rule.json is
+    one such file; these are the others that the comparison with qassert's reference checker met.)"""
+    result = qucert.check(EXAMPLES13 / "invalid/number-and-unknown-rule.json")
+    assert (result.status, result.reason) == ("invalid", "malformed")
+    assert "work" not in result.report and "failed_step" not in result.report
+
+    def set_big(c):
+        c["evidence"]["steps"][PP_STEP][1][-1][0] = 2**53
+
+    def set_real(c):
+        c["evidence"]["steps"][PP_STEP][1][0][1] = 1.0
+
+    def in_context(c):
+        c.setdefault("context", {})["n"] = [-(2**53)]
+
+    others = {
+        "alone": (lambda c: None, "invalid:rewrite_step"),
+        "another major version": (lambda c: c.update(qucert_version="2.0", requires=["zx-rewrite"]), "unsupported:version"),
+        "unknown member": (lambda c: c.update(zz=1), "unsupported:unknown_member"),
+        "unknown feature": (lambda c: c["requires"].append("zz-later"), "unsupported:feature"),
+        "zx-pp in a 1.2 file": (lambda c: c.update(qucert_version="1.2"), "unsupported:feature"),
+        "unknown rule": (lambda c: c["evidence"]["steps"].append(["supp", 1]), "unsupported:rewrite_rule"),
+        "unknown member of evidence": (lambda c: c["evidence"].update(more=1), "unsupported:unknown_member"),
+    }  # fmt: skip
+    for name, (other, without) in others.items():
+        for number in (set_big, set_real, in_context):
+            c = ccp()
+            other(c)
+            number(c)
+            for given in (c, json.dumps(c).encode("utf-8")):  # the value in memory, and the bytes of the file
+                result = qucert.check(given)
+                assert (result.status, result.reason) == ("invalid", "malformed"), (name, number.__name__)
+                assert "work" not in result.report and "failed_step" not in result.report
+        c = ccp()  # the other fault with the largest JSON number instead: answered as before
+        other(c)
+        c["evidence"]["steps"][PP_STEP][1][-1][0] = 2**53 - 1
+        assert status(seal(c)) == without, name
+    # an Integer string of the wrong form is not a matter of reading: it is met where its member is validated
+    c = ccp()
+    c["evidence"]["steps"][PP_STEP][1][-1][0] = str(2**53)
+    c["evidence"]["steps"].append(["supp", 1])
+    assert status(seal(c)) == "unsupported:rewrite_rule"
 
 
 def test_hand_written_example_in_detail():
