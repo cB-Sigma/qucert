@@ -31,6 +31,10 @@
 - README: the readings of part IV ("Reading of the specification", 1.3),
   with reading 5 (the number rule) marked as settled by sections 16.1, 41
   and 46; the limits and timings of `pp`.
+- The emitted examples in `tests/data/examples` are those of qassert 0.6.0
+  (the generator version in them and the hash over it; nothing else).
+- `CITATION.cff`: how to cite qucert (releases are archived with a DOI from
+  this one on). A test keeps its version equal to the package's.
 - Behaviour on 1.0, 1.1 and 1.2 files is unchanged.
 
 ## 0.2.0 (2026-12-27)

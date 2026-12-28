@@ -1,0 +1,24 @@
+cff-version: 1.2.0
+message: "If you use this software, please cite it as below."
+type: software
+title: "qucert"
+abstract: >-
+  An independent checker for qassert proof certificates (the qucert format,
+  versions 1.0 to 1.3). It re-verifies a claim about one or two quantum
+  circuits from the certificate file alone, with exact arithmetic and the
+  Python standard library only.
+authors:
+  - given-names: "Abhinav"
+    family-names: "Gautam"
+version: 0.3.0
+date-released: 2026-12-28
+license: Apache-2.0
+repository-code: "https://github.com/cB-Sigma/qucert"
+url: "https://pypi.org/project/qucert/"
+keywords:
+  - quantum computing
+  - quantum circuits
+  - formal verification
+  - equivalence checking
+  - proof certificates
+  - exact arithmetic

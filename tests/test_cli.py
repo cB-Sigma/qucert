@@ -74,3 +74,18 @@ def test_stdin_and_module_entry_point():
     assert done.returncode == 1 and b"malformed" in done.stdout
     done = subprocess.run([sys.executable, "-m", "qucert", "--version"], capture_output=True)
     assert done.returncode == 0 and done.stdout.strip() == f"qucert {__version__}".encode()
+
+
+def test_citation_file_has_the_version_of_the_package():
+    """CITATION.cff (the metadata of the archived release) names the version of _version.py."""
+    import re
+    from pathlib import Path
+
+    from qucert import __version__ as version
+
+    path = Path(__file__).resolve().parents[1] / "CITATION.cff"
+    if not path.is_file():  # an installed copy of the tests without the repository
+        pytest.skip("no CITATION.cff next to the tests")
+    text = path.read_text(encoding="utf-8")
+    assert re.search(r'^version: "?([^"\n]+)"?$', text, re.M).group(1) == version
+    assert re.search(r"^date-released: \d{4}-\d{2}-\d{2}$", text, re.M)

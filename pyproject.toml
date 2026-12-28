@@ -54,7 +54,7 @@ path = "src/qucert/_version.py"
 packages = ["src/qucert"]
 
 [tool.hatch.build.targets.sdist]
-include = ["src/qucert", "tests", "README.md", "CHANGELOG.md", "LICENSE", "pyproject.toml", ".gitattributes"]
+include = ["src/qucert", "tests", "README.md", "CHANGELOG.md", "CITATION.cff", "LICENSE", "pyproject.toml", ".gitattributes"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
