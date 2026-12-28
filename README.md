@@ -1,5 +1,9 @@
 # qucert
 
+[![CI](https://github.com/cB-Sigma/qucert/actions/workflows/ci.yml/badge.svg)](https://github.com/cB-Sigma/qucert/actions/workflows/ci.yml)
+[![PyPI](https://img.shields.io/pypi/v/qucert)](https://pypi.org/project/qucert/)
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25701787.svg)](https://doi.org/10.5281/zenodo.25701787)
+
 An independent checker for [qassert](https://github.com/cB-Sigma/qassert)
 proof certificates. qucert checks certificates in the qucert format, versions
 1.0, 1.1, 1.2 and 1.3
